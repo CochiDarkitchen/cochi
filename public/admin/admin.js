@@ -11,11 +11,11 @@
   const isCancelled = o => o.status === 'cancelled';
   const isPending = o => !isConfirmed(o) && !isCancelled(o);
   const stageOf = o => (isCancelled(o) ? 'cancelled' : isPending(o) ? 'pending' : o.status);
-  const STAGE_LABEL = { pending: 'Pendiente', confirmed: 'Confirmada', preparing: 'En preparación', ready: 'En camino', delivered: 'Entregada', cancelled: 'Cancelada' };
-  const stageLabel = o => (stageOf(o) === 'ready' && o.mode === 'pickup' ? 'Lista para retirar' : STAGE_LABEL[stageOf(o)]);
-  const STAGE_CHIP = { pending: 'soon', confirmed: 'on', preparing: 'prep', ready: 'ready', delivered: 'done', cancelled: 'off' };
+  const STAGE_LABEL = { pending: 'Pendiente', confirmed: 'Confirmada', preparing: 'En preparación', ready: '¡Orden lista!', delivered: 'Entregada', cancelled: 'Cancelada' };
+  const stageLabel = o => (stageOf(o) === 'ready' ? (o.mode === 'pickup' ? '¡Lista para retirar!' : '¡Orden lista · En camino!') : STAGE_LABEL[stageOf(o)]);
+  const STAGE_CHIP = { pending: 'soon', confirmed: 'on', preparing: 'prep', ready: 'on', delivered: 'done', cancelled: 'off' };
   const NEXT_STAGE = { confirmed: 'preparing', preparing: 'ready', ready: 'delivered' };
-  const nextLabel = (o, stage) => (stage === 'preparing' ? 'Pasar a: en preparación' : stage === 'ready' ? (o.mode === 'pickup' ? 'Pasar a: lista para retirar' : 'Pasar a: en camino') : 'Marcar como entregada');
+  const nextLabel = (o, stage) => (stage === 'preparing' ? 'Pasar a: en preparación' : stage === 'ready' ? '✅ ¡Marcar orden lista!' : 'Marcar como entregada');
   // Teléfonos venezolanos: 0412... o 412... se convierten a 58412... para que WhatsApp los abra bien.
   function waPhone(phone) {
     const digits = String(phone || '').replace(/\D/g, '');
@@ -32,16 +32,16 @@
     const messages = {
       received: `${hi} Recibimos tu pedido ${order.id} en Cochi. En un momento te confirmamos el total${order.mode === 'pickup' ? '' : ' con el delivery'}.`,
       total: `${hi} Tu pedido ${order.id} quedó en ${moneyText(total)}${bsText}${order.mode === 'pickup' ? '' : ', con delivery incluido'}.${pay ? `\n\nDatos para el depósito:\n${pay}` : ''}\n\nApenas recibamos el depósito empezamos a prepararlo. ¡Gracias por pedir en Cochi!`,
-      preparing: `${hi} Ya estamos preparando tu pedido ${order.id}. Te avisamos cuando ${order.mode === 'pickup' ? 'esté listo para retirar' : 'salga para tu dirección'}.`,
-      ready: order.mode === 'pickup' ? `${hi} Tu pedido ${order.id} está listo para retirar. ¡Te esperamos!` : `${hi} Tu pedido ${order.id} va en camino. ¡Prepárate para el antojo!`,
+      preparing: `${hi} Ya estamos preparando tu pedido ${order.id}. Te avisamos apenas ${order.mode === 'pickup' ? 'esté listo para retirar' : 'esté listo y salga para tu dirección'}.`,
+      ready: order.mode === 'pickup' ? `${hi} ¡Tu orden ${order.id} de Cochi ya está lista para retirar! Te esperamos.` : `${hi} ¡Tu orden ${order.id} de Cochi ya está lista y va en camino! ¡Prepárate para el antojo!`,
       thanks: `${hi} Gracias por pedir en Cochi. ¿Qué tal estuvo todo? Tu opinión nos ayuda muchísimo.`
     };
     return messages[kind] || '';
   }
-  const WA_FOR_STAGE = { pending: ['received', 'Avisar que lo recibimos'], confirmed: ['total', 'Enviar total y datos de pago'], preparing: ['preparing', 'Avisar: en preparación'], ready: ['ready', 'Avisar: en camino'], delivered: ['thanks', 'Pedir opinión'] };
+  const WA_FOR_STAGE = { pending: ['received', 'Avisar que lo recibimos'], confirmed: ['total', 'Enviar total y datos de pago'], preparing: ['preparing', 'Avisar: en preparación'], ready: ['ready', '📲 Avisar: ¡Tu orden está lista!'], delivered: ['thanks', 'Pedir opinión'] };
   const SOUND_KEY = 'cochi-admin-sound';
   let soundOn = (() => { try { return localStorage.getItem(SOUND_KEY) !== '0'; } catch { return true; } })();
-  let knownOrderIds = null, pollTimer = null, orderFilter = 'activas', orderQuery = '', ordersToday = false, productFilter = 'todos', productCatFilter = 'todas', stockQuery = '', compactOrders = false, customerSort = 'recientes';
+  let knownOrderIds = null, pollTimer = null, orderFilter = 'activas', orderQuery = '', ordersToday = false, productFilter = 'todos', productCatFilter = 'todas', stockQuery = '', compactOrders = false, selectedOrderId = null, customerSort = 'recientes';
   function beep() {
     if (!soundOn) return;
     try {
@@ -240,6 +240,46 @@
     target[parts.at(-1)] = value;
   }
   const categories = () => [...new Set(data.products.map(p => p.category))];
+  const CAT_ICONS = {
+    'Todas': '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>',
+    'Costillas a la BBQ': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4 2 7 6 7 11a7 7 0 0 1-14 0c0-3 1.5-5.5 3.5-7.5 0 2.5 1.5 4 3.5 4 0-3-.5-5.5 0-7.5Z"/></svg>',
+    'Shawarmas': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M7 12l5 5M9 7c3-3 8-3 10-1s2 7-1 10l-7 4c-2 1-5-2-4-4l2-9Z"/></svg>',
+    'Bandejas': '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 12h18M12 5v14"/></svg>',
+    'Arroz chino': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM2 11h20M7 19h10M9 7c0-2 1.5-3 1.5-3M14 7c0-2 1.5-3 1.5-3"/></svg>',
+    'Churrasco': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5c5-2 12 1 13 6s-3 9-8 9-8-4-7-9 0-5 2-6Z"/><circle cx="11" cy="11" r="2"/></svg>',
+    'Tenders y alitas': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4a5 5 0 0 1 4 8l-6 6a3 3 0 0 1-4-4l6-6a5 5 0 0 1 0-4ZM5 17a2 2 0 1 0 2 2"/></svg>',
+    'Pollo asado': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15h16M6 15a6 6 0 0 1 12 0M12 6v3"/></svg>',
+    'Adicionales': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10h12l-1.5 10h-9L6 10ZM8 10V5m4 5V4m4 6V5"/></svg>',
+    'Bebidas': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10l-1 12H8L7 8ZM6 8h12M12 8V4l3-1"/></svg>',
+    'Postres': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a4 4 0 0 1 4 4c2 0 3.5 1.5 3.5 3.5S18 14 16 14H8c-2 0-3.5-1.5-3.5-3.5S6 7 8 7a4 4 0 0 1 4-4ZM7 14l1.5 7h7L17 14"/></svg>'
+  };
+  const TAB_ICONS = {
+    inicio: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg>',
+    comandas: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v16l-3-2-3 2-3-2-3 2-3-2V5a2 2 0 0 1 2-2Zm3 5h6m-6 4h6m-6 4h4"/></svg>',
+    productos: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM3 11h18M8 19h8M12 4v3"/></svg>',
+    tasa: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>',
+    horario: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
+    ofertas: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 2.4 5.2L20 8l-4 4 1 5.6-5-2.7-5 2.7 1-5.6-4-4 5.6-.8L12 2Z"/></svg>',
+    cupones: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7Zm5 2v6m6-6v6"/></svg>',
+    flyers: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2.5"/><circle cx="9" cy="9" r="1.8"/><path d="m20 15-4.5-4.5L7 19"/></svg>',
+    clientes: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 19a6 6 0 0 1 12 0m2-11a3 3 0 0 1 0 6m4 5a5 5 0 0 0-4-4.9"/></svg>',
+    estadisticas: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m6 10V4m6 16v-7m5 7H3"/></svg>',
+    comentarios: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.2-4.2A8 8 0 1 1 21 12Z"/></svg>',
+    temas: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 2 2 0 0 0 2-2v-.5a1.5 1.5 0 0 1 1.5-1.5H17a4 4 0 0 0 4-4c0-5-4-10-9-10Z"/><circle cx="8.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="15.5" cy="10.5" r="1"/></svg>'
+  };
+  function renderPosCategoryCards() {
+    const cats = categories();
+    const allInStock = data.products.filter(p => p.is_visible !== false && !p.is_coming_soon && p.available !== false).length;
+    const list = [
+      { id: 'todas', name: 'Todo el menú', inStock: allInStock, total: data.products.length, icon: CAT_ICONS['Todas'] },
+      ...cats.map(cat => {
+        const items = data.products.filter(p => p.category === cat);
+        const inStock = items.filter(p => p.available !== false && !p.is_coming_soon).length;
+        return { id: cat, name: cat, inStock, total: items.length, icon: CAT_ICONS[cat] || CAT_ICONS['Todas'] };
+      })
+    ];
+    return `<div class="pos-cats" role="group" aria-label="Categorías del menú">${list.map(c => `<button type="button" class="pos-cat-card${productCatFilter === c.id ? ' is-on' : ''}" data-act="productCatFilter" data-cat="${esc(c.id)}" aria-pressed="${productCatFilter === c.id}"><span class="pos-cat-card__ico">${c.icon}</span><span class="pos-cat-card__copy"><strong>${esc(c.name)}</strong><small>${c.inStock} en stock</small></span></button>`).join('')}</div>`;
+  }
   const slugify = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'producto';
   const sw = (path, checked, label) => `<label class="sw"><input type="checkbox" data-b="${path}" ${checked ? 'checked' : ''}><span></span>${label}</label>`;
   const field = (label, path, value, extra = '', hint = '') => `<label class="field">${label}<input data-b="${path}" value="${esc(value)}" ${extra}>${hint ? `<small>${hint}</small>` : ''}</label>`;
@@ -298,8 +338,7 @@
       const chips = [['todos', 'Todos'], ['agotados', 'Agotados'], ['ocultos', 'Ocultos'], ['sinfoto', 'Sin foto'], ['destacados', 'Destacados']].map(([id, label]) => `<button type="button" class="fchip${productFilter === id ? ' is-on' : ''}" data-act="productFilter" data-filter="${id}" aria-pressed="${productFilter === id}">${label} <b>${counts[id]}</b></button>`).join('');
       const cats = categories();
       if (productCatFilter !== 'todas' && !cats.includes(productCatFilter)) productCatFilter = 'todas';
-      const catChips = [['todas', 'Todas las categorías'], ...cats.map(c => [c, c])].map(([id, label]) => `<button type="button" class="fchip fchip--sub${productCatFilter === id ? ' is-on' : ''}" data-act="productCatFilter" data-cat="${esc(id)}" aria-pressed="${productCatFilter === id}">${esc(label)}</button>`).join('');
-      return `<div class="toolbar"><input type="search" id="q" placeholder="Buscar producto por nombre o categoría..." value="${esc(query)}" aria-label="Buscar producto">${counts.agotados ? `<button type="button" class="btn btn--small" data-act="allStockAvailable">Activar ${counts.agotados} agotado(s)</button>` : ''}<button type="button" class="btn btn--red" data-act="addProduct">+ Agregar plato</button></div><div class="filters" role="group" aria-label="Filtrar productos por estado">${chips}</div><div class="filters" role="group" aria-label="Filtrar productos por categoría">${catChips}</div><p class="muted">Consejo: los platos con foto se piden mucho más. Usa “Sin foto” para ver cuáles faltan. Con las flechas ↑ ↓ cambias el orden dentro de su categoría.</p><div id="plist" style="display:grid;gap:12px">${productList()}</div>`;
+      return `<div class="toolbar"><input type="search" id="q" placeholder="Buscar en tu menú (ej. shawarma, costillas, marquesa)..." value="${esc(query)}" aria-label="Buscar producto">${counts.agotados ? `<button type="button" class="btn btn--small" data-act="allStockAvailable">Activar ${counts.agotados} agotado(s)</button>` : ''}<button type="button" class="btn btn--red" data-act="addProduct">+ Agregar plato</button></div>${renderPosCategoryCards()}<div class="filters" role="group" aria-label="Filtrar productos por estado">${chips}</div><div id="plist" style="display:grid;gap:14px">${productList()}</div>`;
     },
     flyers() {
       const opts = link => {
@@ -391,7 +430,7 @@
         <div class="ops-item ${payOk ? 'ops-item--ok' : 'ops-item--warn'}"><div><strong>Datos para el depósito</strong><small>${payOk ? 'Listos para copiar y enviar por WhatsApp' : 'Aún no has escrito tu Pago Móvil o cuenta'}</small></div><button type="button" class="btn btn--small" data-act="goTab" data-goto="tasa">${payOk ? 'Editar' : 'Configurar'}</button></div>
         <div class="ops-item ${withPhotoCount === stock.length ? 'ops-item--ok' : ''}"><div><strong>Fotos del menú (${withPhotoCount} de ${stock.length})</strong><small>${withPhotoCount < stock.length ? `Faltan ${stock.length - withPhotoCount} platos por fotografiar` : 'Todos los platos visibles tienen foto'}</small></div><button type="button" class="btn btn--small" data-act="goNoPhoto">Ver sin foto</button></div>
       </div>`;
-      const pendingList = pending.slice(0, 6).map(o => `<button type="button" class="mini-order" data-act="goTab" data-goto="comandas"><span class="mini-order__id">${esc(o.id)}</span><span class="mini-order__who">${esc(o.name)} · ${o.mode === 'pickup' ? 'Retiro' : 'Delivery'}${o.sector ? ` · ${esc(o.sector)}` : ''}</span><strong>${moneyText(o.total)}</strong><small>${esc(timeAgo(o.createdAt))}</small></button>`).join('');
+      const pendingList = pending.slice(0, 6).map(o => `<div class="mini-order-row"><button type="button" class="mini-order" data-act="selectAndGoOrder" data-order-id="${esc(o.id)}"><span class="mini-order__id">${esc(o.id)}</span><span class="mini-order__who">${esc(o.name)} · ${o.mode === 'pickup' ? 'Retiro' : 'Delivery'}${o.sector ? ` · ${esc(o.sector)}` : ''}</span><strong>${moneyText(o.total)}</strong><small>${esc(timeAgo(o.createdAt))}</small></button><button type="button" class="btn btn--ready btn--small" data-act="markOrderReady" data-order-id="${esc(o.id)}" title="Marcar orden como lista para que deje de estar pendiente">✓ ¡Orden lista!</button></div>`).join('');
       return `<section class="card status-card status-card--${state.kind}"><div class="status-card__main"><span class="status-card__dot" aria-hidden="true"></span><div><small>${greeting}, equipo Cochi · ${esc(longDate)}</small><h2>${esc(state.title)}</h2><p>${esc(state.detail)}</p></div></div><button type="button" class="btn ${s.ordersPaused ? 'btn--red' : 'btn--light'}" data-act="togglePause">${s.ordersPaused ? 'Reanudar pedidos' : 'Pausar pedidos ahora'}</button></section>
         ${opsHtml}
         <section class="card"><div class="section-head"><div><h2>Hoy en Cochi</h2><p class="card__intro">Resumen del día con la hora de Caracas.</p></div><button type="button" class="btn btn--small" data-act="goTab" data-goto="comandas">Ir a comandas</button></div>
@@ -409,19 +448,21 @@
     comandas() {
       const count = stage => orders.filter(o => stageOf(o) === stage).length;
       const q = orderQuery.trim().toLowerCase();
-      const FILTERS = [['activas', 'Activas'], ['pending', 'Por confirmar'], ['encurso', 'En curso'], ['delivered', 'Entregadas'], ['cancelled', 'Canceladas'], ['todas', 'Todas']];
-      const matches = o => { const st = stageOf(o); return orderFilter === 'todas' || (orderFilter === 'activas' ? !['delivered', 'cancelled'].includes(st) : orderFilter === 'encurso' ? ['confirmed', 'preparing', 'ready'].includes(st) : st === orderFilter); };
+      const FILTERS = [['activas', 'Activas'], ['pending', 'Por confirmar'], ['encurso', 'En preparación'], ['ready', '¡Listas!'], ['delivered', 'Entregadas'], ['cancelled', 'Canceladas'], ['todas', 'Todas']];
+      const matches = o => { const st = stageOf(o); return orderFilter === 'todas' || (orderFilter === 'activas' ? !['delivered', 'cancelled'].includes(st) : orderFilter === 'encurso' ? ['confirmed', 'preparing'].includes(st) : st === orderFilter); };
       const list = orders.filter(o => matches(o) && (!ordersToday || isToday(o.createdAt)) && (!q || `${o.id} ${o.name} ${o.phone} ${o.sector || ''} ${o.address || ''}`.toLowerCase().includes(q)));
+      if (!selectedOrderId || !list.some(o => String(o.id) === String(selectedOrderId))) selectedOrderId = list[0]?.id || orders[0]?.id || null;
+      const activeOrder = orders.find(o => String(o.id) === String(selectedOrderId)) || list[0] || null;
       const todayOrders = orders.filter(o => isToday(o.createdAt));
       const soldToday = todayOrders.filter(isConfirmed).reduce((sum, o) => sum + (Number(o.finalTotalUSD) || 0), 0);
-      const filterBar = FILTERS.map(([id, label]) => { const n = id === 'pending' ? count('pending') : id === 'encurso' ? count('confirmed') + count('preparing') + count('ready') : 0; return `<button type="button" class="fchip${orderFilter === id ? ' is-on' : ''}" data-act="orderFilter" data-filter="${id}" aria-pressed="${orderFilter === id}">${label}${n ? ` <b>${n}</b>` : ''}</button>`; }).join('');
+      const filterBar = FILTERS.map(([id, label]) => { const n = id === 'pending' ? count('pending') : id === 'encurso' ? count('confirmed') + count('preparing') : id === 'ready' ? count('ready') : 0; return `<button type="button" class="fchip${orderFilter === id ? ' is-on' : ''}" data-act="orderFilter" data-filter="${id}" aria-pressed="${orderFilter === id}">${label}${n ? ` <b>${n}</b>` : ''}</button>`; }).join('');
       const cards = list.slice(0, ordersLimit).map(orderCard).join('');
-      return `<section class="card"><div class="section-head"><div><h2>Comandas y pedidos</h2><p class="card__intro">Cada pedido enviado a WhatsApp llega aquí como <strong>por confirmar</strong>. Elige o escribe el delivery, confirma e imprime la comanda de 58 mm, y luego avanza el pedido: en preparación, en camino y entregado. Confirmar registra el monto acordado, no el pago recibido.</p></div><div class="head-actions"><button type="button" class="btn btn--small" data-act="toggleCompactOrders" aria-pressed="${compactOrders}">${compactOrders ? 'Vista detallada' : 'Vista compacta'}</button><button type="button" class="btn btn--small" data-act="refreshOrders">Actualizar</button><button type="button" class="btn btn--small" data-act="exportOrders">Descargar para Excel</button></div></div>
-        <div class="metric-grid metric-grid--4"><div class="metric${count('pending') ? ' metric--alert' : ''}"><strong>${count('pending')}</strong><span>Por confirmar</span></div><div class="metric"><strong>${count('confirmed') + count('preparing') + count('ready')}</strong><span>En curso</span></div><div class="metric"><strong>${todayOrders.length}</strong><span>Pedidos de hoy</span></div><div class="metric"><strong>${moneyText(soldToday)}</strong><span>Confirmado hoy</span></div></div>
+      return `<section class="card"><div class="section-head"><div><h2>Comandas y pedidos</h2><p class="card__intro">Cada pedido llega como <strong>por confirmar</strong>. Puedes pulsar <strong>✓ ¡Orden lista!</strong> directamente en cualquier comanda para que deje de estar pendiente y pase a lista de inmediato, o confirmar su delivery e imprimir el ticket de 58 mm.</p></div><div class="head-actions"><button type="button" class="btn btn--small" data-act="toggleCompactOrders" aria-pressed="${compactOrders}">${compactOrders ? 'Vista detallada' : 'Vista compacta'}</button><button type="button" class="btn btn--small" data-act="refreshOrders">Actualizar</button><button type="button" class="btn btn--small" data-act="exportOrders">Descargar para Excel</button></div></div>
+        <div class="metric-grid metric-grid--4"><div class="metric${count('pending') ? ' metric--alert' : ''}"><strong>${count('pending')}</strong><span>Por confirmar</span></div><div class="metric"><strong>${count('confirmed') + count('preparing')}</strong><span>En preparación</span></div><div class="metric metric--ready"><strong>${count('ready')}</strong><span>¡Órdenes listas!</span></div><div class="metric"><strong>${moneyText(soldToday)}</strong><span>Confirmado hoy</span></div></div>
         <div class="filters" role="group" aria-label="Filtrar comandas">${filterBar}</div>
         <div class="toolbar"><input type="search" id="orderSearch" placeholder="Buscar cliente, teléfono, sector o número..." value="${esc(orderQuery)}" aria-label="Buscar comandas"><label class="chk chk--pill"><input type="checkbox" id="ordersToday" ${ordersToday ? 'checked' : ''}> Solo hoy</label></div>
         <p class="muted live-note"><span class="live-dot" aria-hidden="true"></span> Se actualiza sola cada 30 segundos. <button type="button" class="linkbtn" data-act="toggleSound">${soundOn ? 'Sonido de aviso: activado' : 'Sonido de aviso: apagado'}</button></p></section>
-        ${cards ? `<div class="orders-list${compactOrders ? ' orders-list--compact' : ''}">${cards}</div>` : `<section class="card"><p class="muted">${orders.length ? 'No hay comandas con este filtro.' : 'Todavía no hay pedidos. Cuando un cliente envíe su solicitud a WhatsApp, aparecerá aquí.'}</p></section>`}${list.length > ordersLimit ? `<button type="button" class="btn btn--small" data-act="loadMoreOrders">Mostrar ${Math.min(50, list.length - ordersLimit)} pedidos más</button>` : ''}`;
+        ${cards ? `<div class="pos-orders-layout"><div class="orders-list${compactOrders ? ' orders-list--compact' : ''}">${cards}</div>${activeOrder ? renderOrderInvoicePanel(activeOrder) : ''}</div>` : `<section class="card"><p class="muted">${orders.length ? 'No hay comandas con este filtro.' : 'Todavía no hay pedidos. Cuando un cliente envíe su solicitud a WhatsApp, aparecerá aquí.'}</p></section>`}${list.length > ordersLimit ? `<button type="button" class="btn btn--small" data-act="loadMoreOrders">Mostrar ${Math.min(50, list.length - ordersLimit)} pedidos más</button>` : ''}`;
     },
     estadisticas() {
       const cutoff = statsPeriod === 'all' ? 0 : Date.now() - Number(statsPeriod) * 86400000;
@@ -514,13 +555,59 @@
     const at = steps.findIndex(([id]) => id === stage);
     return `<ol class="progress" aria-label="Avance del pedido">${steps.map(([id, label], i) => `<li class="${i < at ? 'is-done' : i === at ? 'is-now' : ''}"${i === at ? ' aria-current="step"' : ''}>${label}</li>`).join('')}</ol>`;
   }
+  function productThumbForItem(itemName) {
+    const match = (data?.products || []).find(p => p.name.toLowerCase() === String(itemName || '').toLowerCase());
+    return thumb(match?.image || '', 'inv-line__thumb');
+  }
+  function renderOrderInvoicePanel(order) {
+    const stage = stageOf(order), isPickup = order.mode === 'pickup', id = esc(order.id), confirmed = isConfirmed(order);
+    const raw = feeValue(order), draftFee = isPickup ? 0 : (hasTotal(order) ? Number(order.deliveryFeeUSD || 0) : (parseFee(raw) ?? 0));
+    const total = hasTotal(order) ? Number(order.finalTotalUSD) : round2(orderBase(order) + draftFee);
+    const rate = orderRate(order), bsTotal = rate > 0 ? `Bs. ${fmtBs(total * rate)}` : '';
+    const phone = waPhone(order.phone), wa = WA_FOR_STAGE[stage];
+    const waLabel = stage === 'ready' && isPickup ? '📲 Avisar: ¡Tu orden está lista para retirar!' : wa?.[1];
+    const items = (order.items || []).map(item => {
+      const opts = [...(item.options || []).map(o => `${esc(o.groupName)}: ${esc(o.choiceLabel)}${Number(o.quantity) > 1 ? ` ×${esc(o.quantity)}` : ''}`), item.note ? `Nota: ${esc(item.note)}` : ''].filter(Boolean).join(' · ');
+      const lineTotal = item.lineTotal ?? Number(item.unitPrice || 0) * Number(item.quantity || 1);
+      return `<div class="inv-line">${productThumbForItem(item.name)}<div class="inv-line__copy"><strong>${esc(item.name)}</strong><span>${esc(item.quantity)}x</span>${opts ? `<small>${opts}</small>` : ''}</div><b class="inv-line__price">${moneyText(lineTotal)}</b></div>`;
+    }).join('');
+    const stages = [
+      ['preparing', 'En preparación', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4 2 7 6 7 11a7 7 0 0 1-14 0c0-3 1.5-5.5 3.5-7.5 0 2.5 1.5 4 3.5 4 0-3-.5-5.5 0-7.5Z"/></svg>'],
+      ['ready', '¡Orden Lista!', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>'],
+      ['delivered', 'Entregada', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7 9 18l-5-5"/></svg>']
+    ];
+    return `<aside class="pos-invoice card" aria-label="Resumen de comanda seleccionada">
+      <div class="pos-invoice__head"><div><small class="muted">COMANDA ACTIVA</small><h3>${id} · ${esc(order.name)}</h3></div><span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div>
+      <div class="pos-invoice__items">${items || '<p class="muted">Sin productos registrados.</p>'}</div>
+      <div class="pos-invoice__summary">
+        <h4>Resumen de cobro</h4>
+        <div class="pos-invoice__row"><span>Sub Total</span><strong>${moneyText(order.productsTotal ?? orderBase(order))}</strong></div>
+        ${Number(order.discount) > 0 ? `<div class="pos-invoice__row"><span>Descuento (${esc(order.couponCode || 'Cupón')})</span><strong>-${moneyText(order.discount)}</strong></div>` : ''}
+        <div class="pos-invoice__row"><span>${isPickup ? 'Retiro en tienda' : 'Delivery'}</span><strong>${isPickup ? '$0.00' : moneyText(draftFee)}</strong></div>
+        <hr class="pos-invoice__divider">
+        <div class="pos-invoice__row pos-invoice__row--total"><span>Total a cobrar</span><strong>${moneyText(total)}</strong></div>
+        ${bsTotal ? `<div class="pos-invoice__row pos-invoice__row--bs"><span>En Bolívares (BCV)</span><strong>${bsTotal}</strong></div>` : ''}
+      </div>
+      <div class="pos-stage-cards" role="group" aria-label="Cambiar estado rápido">
+        ${stages.map(([st, lbl, ico]) => `<button type="button" class="pos-stage-btn${stage === st ? ' is-on' : ''}${st === 'ready' ? ' pos-stage-btn--ready' : ''}" data-act="${st === 'ready' ? 'markOrderReady' : 'quickSetOrderStage'}" data-order-id="${id}" data-status="${st}">${ico}<span>${lbl}</span></button>`).join('')}
+      </div>
+      <div class="pos-invoice__actions">
+        ${stage !== 'ready' && stage !== 'delivered' ? `<button type="button" class="btn btn--ready btn--wide" data-act="markOrderReady" data-order-id="${id}">✓ ¡Marcar Orden Lista!</button>` : ''}
+        ${wa && phone.length >= 10 ? `<a class="btn btn--wa btn--wide" href="${waUrl(phone, orderMessage(order, wa[0]))}" target="_blank" rel="noopener">${waLabel}</a>` : ''}
+        <button type="button" class="btn btn--small btn--wide" data-act="previewOrder" data-order-id="${id}">${confirmed ? '🖨️ Vista previa e imprimir (58mm)' : 'Vista previa de la comanda'}</button>
+      </div>
+    </aside>`;
+  }
   function orderCard(order) {
     const stage = stageOf(order), isPickup = order.mode === 'pickup', id = esc(order.id), confirmed = isConfirmed(order);
+    const isSelected = String(selectedOrderId) === String(order.id);
     const items = (order.items || []).map(item => `<div class="order-line"><strong>${esc(item.quantity)} × ${esc(item.name)}</strong><span>${moneyText(item.lineTotal ?? Number(item.unitPrice || 0) * Number(item.quantity || 1))}</span>${(item.options || []).length ? `<small>${item.options.map(o => `${esc(o.groupName)}: ${esc(o.choiceLabel)}${Number(o.quantity) > 1 ? ` ×${esc(o.quantity)}` : ''}`).join(' · ')}</small>` : ''}${item.note ? `<small>Nota: ${esc(item.note)}</small>` : ''}</div>`).join('');
-    const previewBtn = `<button type="button" class="btn btn--red" data-act="previewOrder" data-order-id="${id}">Vista previa de la comanda</button>`;
+    const previewBtn = `<button type="button" class="btn btn--small" data-act="previewOrder" data-order-id="${id}">Vista previa de la comanda</button>`;
+    const quickConfirmBtn = `<button type="button" class="btn btn--small" data-act="quickConfirmOrder" data-order-id="${id}">Confirmar pedido</button>`;
+    const readyNowBtn = `<button type="button" class="btn btn--ready" data-act="markOrderReady" data-order-id="${id}">✓ ¡Orden lista!</button>`;
     let feeBox = '';
     if (stage === 'pending' && isPickup) {
-      feeBox = `<div class="fee-box"><div class="fee-box__head"><h4>Retiro en Cochi</h4></div><p class="muted">No se cobra delivery. Total a cobrar: <strong>${moneyText(orderBase(order))}</strong></p>${previewBtn}</div>`;
+      feeBox = `<div class="fee-box"><div class="fee-box__head"><h4>Retiro en Cochi</h4><small>Sin costo de delivery</small></div><p class="muted">Total a cobrar: <strong>${moneyText(orderBase(order))}</strong></p><div class="fee-box__btns">${readyNowBtn}${quickConfirmBtn}${previewBtn}</div></div>`;
     } else if (stage === 'pending') {
       const raw = feeValue(order), fee = parseFee(raw);
       const presets = [0, 1, 1.5, 2, 2.5, 3, 4, 5].map(v => `<button type="button" class="fee-chip${fee === v ? ' is-on' : ''}" data-act="feePreset" data-order-id="${id}" data-fee="${v}">${v === 0 ? 'Gratis $0' : `$${v}`}</button>`).join('');
@@ -530,28 +617,30 @@
         <label class="fee-input"><span class="sr-only">Costo de delivery en USD</span><b aria-hidden="true">$</b><input type="number" data-order-fee="${id}" min="0" max="999" step="0.01" inputmode="decimal" value="${esc(raw)}" placeholder="0.00" ${fee === null ? 'aria-invalid="true"' : ''}></label>
         <button type="button" class="btn fee-step" data-act="feeStep" data-order-id="${id}" data-step="0.5" aria-label="Sumar 0,50 al delivery">+</button></div>
         <div class="fee-summary" data-fee-summary="${id}">${feeSummaryHtml(order, fee)}</div>
-        <p class="fee-hint" data-fee-hint="${id}" ${fee === null ? '' : 'hidden'}>Escribe el costo del delivery (usa 0 si no se cobra).</p>${previewBtn}</div>`;
+        <p class="fee-hint" data-fee-hint="${id}" ${fee === null ? '' : 'hidden'}>Escribe el costo del delivery (usa 0 si no se cobra).</p><div class="fee-box__btns">${readyNowBtn}${quickConfirmBtn}${previewBtn}</div></div>`;
     }
     const phone = waPhone(order.phone), wa = WA_FOR_STAGE[stage];
-    const waLabel = stage === 'ready' && isPickup ? 'Avisar: listo para retirar' : wa?.[1];
+    const waLabel = stage === 'ready' && isPickup ? '📲 Avisar: ¡Lista para retirar!' : wa?.[1];
     const waBtn = wa && phone.length >= 10 ? `<a class="btn btn--small btn--wa" href="${waUrl(phone, orderMessage(order, wa[0]))}" target="_blank" rel="noopener">${waLabel}</a>` : '';
     const next = NEXT_STAGE[stage];
-    const nextBtn = next ? `<button type="button" class="btn btn--red btn--small" data-act="setStatus" data-order-id="${id}" data-status="${next}">${nextLabel(order, next)}</button>` : '';
+    const nextBtn = next ? `<button type="button" class="btn ${next === 'ready' ? 'btn--ready' : 'btn--red'} btn--small" data-act="setStatus" data-order-id="${id}" data-status="${next}">${nextLabel(order, next)}</button>` : '';
+    const directReadyBtn = stage === 'confirmed' ? `<button type="button" class="btn btn--ready btn--small" data-act="markOrderReady" data-order-id="${id}">✓ ¡Orden lista!</button>` : '';
     const printBtn = confirmed ? `<button type="button" class="btn btn--small" data-act="previewOrder" data-order-id="${id}">Vista previa e imprimir</button>` : '';
     const copyBtn = `<button type="button" class="btn btn--small" data-act="copyOrderSummary" data-order-id="${id}">Copiar cobro</button>`;
+    const selectBtn = `<button type="button" class="btn btn--small btn--ghost" data-act="selectOrder" data-order-id="${id}">${isSelected ? 'En resumen →' : 'Ver resumen'}</button>`;
     const cancelBtn = ['pending', 'confirmed', 'preparing', 'ready'].includes(stage) ? `<button type="button" class="btn btn--danger" data-act="cancelOrder" data-order-id="${id}">Cancelar</button>` : '';
     const reopenBtn = stage === 'cancelled' ? `<button type="button" class="btn btn--small" data-act="reopenOrder" data-order-id="${id}">Reactivar</button>` : '';
     const mapLink = !isPickup && order.address ? ` · <a class="linkbtn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${order.address} ${order.sector || ''}`)}" target="_blank" rel="noopener">Ver en mapa</a>` : '';
     const telLink = order.phone ? `<a class="linkbtn" href="tel:${esc(String(order.phone).replace(/[^\d+]/g, ''))}">${esc(order.phone)}</a>` : '';
     const waitMinutes = order.createdAt ? Math.round((Date.now() - new Date(order.createdAt).getTime()) / 60000) : 0;
     const urgentChip = stage === 'pending' && waitMinutes >= 10 ? `<span class="chip chip--urgent">⏱ ${esc(timeAgo(order.createdAt))}</span>` : '';
-    return `<article class="item order-card order-card--${stage}"><div class="order-head"><div><h3>${esc(order.id || 'Comanda')}</h3><p class="muted">${dateTime(order.createdAt)} · ${esc(timeAgo(order.createdAt))} · ${isPickup ? 'Retiro' : 'Delivery'}</p></div><div class="order-head__chips">${urgentChip}<span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div></div>
+    return `<article class="item order-card order-card--${stage}${isSelected ? ' is-selected' : ''}"><div class="order-head"><div><h3>${esc(order.id || 'Comanda')}</h3><p class="muted">${dateTime(order.createdAt)} · ${esc(timeAgo(order.createdAt))} · ${isPickup ? 'Retiro' : 'Delivery'}</p></div><div class="order-head__chips">${urgentChip}<span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div></div>
       ${confirmed ? orderProgress(order, stage) : ''}
       <div class="order-customer"><strong>${esc(order.name)}</strong> · ${telLink}${order.address ? `<br>${esc(order.address)} · ${esc(order.sector || '')}${mapLink}` : ''}${order.reference ? `<br>Referencia: ${esc(order.reference)}` : ''}</div>
       <div class="order-items">${items || '<p class="muted">No hay detalle de productos.</p>'}</div>
       <div class="order-totals"><span>Productos</span><strong>${moneyText(order.productsTotal ?? (Number(order.total || 0) + Number(order.discount || 0)))}</strong>${Number(order.discount) > 0 ? `<span>Cupón ${esc(order.couponCode || '')}</span><strong>-${moneyText(order.discount)}</strong>` : ''}<span>Subtotal</span><strong>${moneyText(order.total ?? order.productsTotal)}</strong>${hasTotal(order) ? `<span>Delivery</span><strong>${moneyText(order.deliveryFeeUSD || 0)}</strong><span>Total confirmado</span><strong>${moneyText(order.finalTotalUSD)}</strong>` : ''}</div>
       ${order.notes ? `<p class="preview"><strong>Notas:</strong> ${esc(order.notes)}</p>` : ''}${stage === 'cancelled' && order.cancelReason ? `<p class="preview"><strong>Motivo de cancelación:</strong> ${esc(order.cancelReason)}</p>` : ''}
-      ${feeBox}<div class="item__bar">${nextBtn}${waBtn}${printBtn}${copyBtn}${reopenBtn}${cancelBtn}</div></article>`;
+      ${feeBox}<div class="item__bar">${directReadyBtn}${nextBtn}${waBtn}${printBtn}${copyBtn}${selectBtn}${reopenBtn}${cancelBtn}</div></article>`;
   }
   async function changeStatus(id, status, reason = '') {
     const result = await api(`orders/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ status, reason }) });
@@ -606,7 +695,7 @@
     const rows = data.products.map((p, i) => ({ p, i })).filter(({ p }) => keep(p) && keepCat(p) && (!q || `${p.name} ${p.category} ${p.tag || ''}`.toLowerCase().includes(q)));
     if (!rows.length) return '<p class="muted">No hay productos con ese filtro o nombre.</p>';
     const groups = new Map(); rows.forEach(r => groups.set(r.p.category, [...(groups.get(r.p.category) || []), r]));
-    return [...groups].map(([cat, list]) => `<h3 class="cat">${esc(cat)} <small>${list.length}</small></h3>${list.map(({ p, i }) => productRow(p, i)).join('')}`).join('');
+    return [...groups].map(([cat, list]) => `<section class="pos-cat-section"><h3 class="cat">${esc(cat)} <small>${list.length} platos</small></h3><div class="pos-product-grid">${list.map(({ p, i }) => productRow(p, i)).join('')}</div></section>`).join('');
   }
   function productRow(p, i) {
     const open = openSlug === p.slug;
@@ -616,10 +705,26 @@
       (p.availability_days || []).length ? '<span class="pmeta">Días esp.</span>' : '',
       !p.image ? '<span class="pmeta pmeta--warn">Sin foto</span>' : ''
     ].filter(Boolean).join('');
-    return `<article class="prow ${p.is_visible === false ? 'is-off' : ''}${open ? ' is-open' : ''}" data-slug="${esc(p.slug)}"><div class="prow__main">${thumb(p.image)}
-      <div class="prow__name"><strong>${esc(p.name)}</strong><small>${p.tag ? `${esc(p.tag)} · ` : ''}${p.is_coming_soon ? 'Próximamente' : esc(p.category)}</small>${metaBadges ? `<div class="prow__badges">${metaBadges}</div>` : ''}</div>
-      <div class="price"><input type="number" data-b="products.${i}.price_usd" data-t="n" data-after="bs" value="${esc(p.price_usd)}" step="0.01" min="0" inputmode="decimal" aria-label="Precio de ${esc(p.name)} en USD"><small data-bs="${i}">Bs. ${bs(p.price_usd)}</small></div></div>
-      <div class="prow__bar">${sw(`products.${i}.is_visible`, p.is_visible !== false, 'Visible')}${sw(`products.${i}.available`, p.available !== false, 'Disponible')}<button type="button" class="btn btn--small" data-act="editProduct" data-slug="${esc(p.slug)}">${open ? 'Cerrar' : 'Editar'}</button><span class="order-btns"><button type="button" class="btn btn--small btn--icon" data-act="moveProduct" data-i="${i}" data-dir="-1" aria-label="Subir ${esc(p.name)} en el menú">↑</button><button type="button" class="btn btn--small btn--icon" data-act="moveProduct" data-i="${i}" data-dir="1" aria-label="Bajar ${esc(p.name)} en el menú">↓</button></span></div>
+    return `<article class="prow pos-pcard ${p.is_visible === false ? 'is-off' : ''}${p.available === false ? ' is-out' : ''}${open ? ' is-open' : ''}" data-slug="${esc(p.slug)}">
+      <div class="pos-pcard__top">${thumb(p.image, 'pos-pcard__thumb')}
+        <div class="pos-pcard__copy">
+          <strong>${esc(p.name)}</strong>
+          <p class="pos-pcard__desc">${esc(p.description || p.category)}</p>
+          ${metaBadges ? `<div class="prow__badges">${metaBadges}</div>` : ''}
+        </div>
+      </div>
+      <div class="pos-pcard__bottom">
+        <div class="pos-pcard__price">
+          <strong>$${money(p.price_usd)}</strong>
+          <small data-bs="${i}">Bs. ${bs(p.price_usd)}</small>
+        </div>
+        <div class="pos-pcard__stepper" role="group" aria-label="Ajustar precio de ${esc(p.name)}">
+          <button type="button" class="pos-step-btn" data-act="stepProductPrice" data-i="${i}" data-step="-0.5" aria-label="Restar $0.50">−</button>
+          <input type="number" data-b="products.${i}.price_usd" data-t="n" data-after="bs" value="${esc(p.price_usd)}" step="0.5" min="0" inputmode="decimal" aria-label="Precio de ${esc(p.name)} en USD">
+          <button type="button" class="pos-step-btn pos-step-btn--plus" data-act="stepProductPrice" data-i="${i}" data-step="0.5" aria-label="Sumar $0.50">+</button>
+        </div>
+      </div>
+      <div class="prow__bar">${sw(`products.${i}.is_visible`, p.is_visible !== false, 'Visible')}${sw(`products.${i}.available`, p.available !== false, 'En stock')}<button type="button" class="btn btn--small" data-act="editProduct" data-slug="${esc(p.slug)}">${open ? 'Cerrar' : 'Editar'}</button><span class="order-btns"><button type="button" class="btn btn--small btn--icon" data-act="moveProduct" data-i="${i}" data-dir="-1" aria-label="Subir ${esc(p.name)} en el menú">↑</button><button type="button" class="btn btn--small btn--icon" data-act="moveProduct" data-i="${i}" data-dir="1" aria-label="Bajar ${esc(p.name)} en el menú">↓</button></span></div>
       ${open ? `<div class="editor">
         <div class="live-card-preview" aria-label="Vista previa en el menú">${thumb(p.image, 'live-card-preview__img')}<div class="live-card-preview__body"><small>${esc(p.category)}${p.tag ? ` · <b>${esc(p.tag)}</b>` : ''}</small><strong>${esc(p.name)}</strong><p>${esc(p.description || 'Sin descripción')}</p><span class="live-card-preview__price">$${money(p.price_usd)} · <em data-bs="${i}">Bs. ${bs(p.price_usd)}</em></span></div></div>
         <div class="row2">${field('Nombre', `products.${i}.name`, p.name, 'maxlength="80"')}<label class="field">Categoría<input data-b="products.${i}.category" value="${esc(p.category)}" list="catList" maxlength="40"><datalist id="catList">${categories().map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
@@ -634,16 +739,17 @@
 
   function render() {
     const pendingCount = orders.filter(isPending).length;
+    const readyCount = orders.filter(o => stageOf(o) === 'ready').length;
     const outCount = data?.products ? data.products.filter(p => p.is_visible !== false && !p.is_coming_soon && p.available === false).length : 0;
     const topMeta = $('#topMeta');
     if (topMeta && data?.settings) {
       const st = storeState();
       const rateToday = data.settings.exchangeRateDate === today();
-      topMeta.innerHTML = `<button type="button" class="top-pill top-pill--${st.kind}" data-act="goTab" data-goto="inicio"><i aria-hidden="true"></i><span>${st.kind === 'open' ? 'Abierto' : st.kind === 'paused' ? 'En pausa' : 'Cerrado'}</span></button><button type="button" class="top-pill${rateToday ? '' : ' top-pill--warn'}" data-act="goTab" data-goto="tasa"><span>Bs. ${money(data.settings.usdToVes)}</span></button>`;
+      topMeta.innerHTML = `<button type="button" class="top-pill top-pill--${st.kind}" data-act="goTab" data-goto="inicio"><i aria-hidden="true"></i><span>${st.kind === 'open' ? 'Abierto' : st.kind === 'paused' ? 'En pausa' : 'Cerrado'}</span></button><button type="button" class="top-pill${rateToday ? '' : ' top-pill--warn'}" data-act="goTab" data-goto="tasa"><span>$1 = Bs. ${money(data.settings.usdToVes)}</span></button>${readyCount ? `<button type="button" class="top-pill top-pill--open" data-act="goReadyOrders"><span>✓ ${readyCount} lista(s)</span></button>` : ''}<div class="top-profile"><img src="/assets/brand/cochi-isotipo-red.png" alt="" width="28" height="30"><div><strong>Equipo Cochi</strong><small>Turno activo</small></div></div>`;
     }
     $('#tabs').innerHTML = TABS.map(([id, label]) => {
       const badge = id === 'comandas' && pendingCount ? `<b class="tab__badge">${pendingCount}</b>` : id === 'productos' && outCount ? `<b class="tab__badge tab__badge--warn">${outCount}</b>` : '';
-      return `<button type="button" class="tab" aria-current="${id === tab ? 'page' : 'false'}" data-tab="${id}">${label}${badge}</button>`;
+      return `<button type="button" class="tab" aria-current="${id === tab ? 'page' : 'false'}" data-tab="${id}"><span class="tab__ico">${TAB_ICONS[id] || ''}</span><span class="tab__lbl">${label}</span>${badge}</button>`;
     }).join('');
     const activeTabEl = $('#tabs .tab[aria-current="page"]');
     activeTabEl?.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -696,6 +802,55 @@
       data.settings.ordersPaused = pausing; markDirty(); await save();
     },
     orderFilter(el) { orderFilter = el.dataset.filter; ordersLimit = 50; render(); },
+    goReadyOrders() { orderFilter = 'ready'; switchTab('comandas'); },
+    selectOrder(el) { selectedOrderId = el.dataset.orderId; render(); },
+    selectAndGoOrder(el) { selectedOrderId = el.dataset.orderId; switchTab('comandas'); },
+    async quickConfirmOrder(el) {
+      const order = orders.find(o => String(o.id) === el.dataset.orderId); if (!order) return;
+      let fee = 0;
+      if (order.mode !== 'pickup') {
+        const input = document.querySelector(`[data-order-fee="${order.id}"]`);
+        fee = parseFee(input ? input.value : feeValue(order));
+        if (fee === null) fee = 0;
+      }
+      const result = await api(`orders/${encodeURIComponent(order.id)}`, { method: 'PUT', body: JSON.stringify({ deliveryFeeUSD: fee }) });
+      orders = orders.map(o => String(o.id) === String(order.id) ? result.order : o);
+      delete feeDrafts[order.id]; selectedOrderId = order.id;
+      updateTitle(); render(); toast(`Comanda ${order.id} confirmada (${moneyText(result.order.finalTotalUSD)}).`);
+    },
+    async markOrderReady(el) {
+      const order = orders.find(o => String(o.id) === el.dataset.orderId); if (!order) return;
+      let body = { status: 'ready' };
+      if (!isConfirmed(order)) {
+        const input = document.querySelector(`[data-order-fee="${order.id}"]`);
+        const fee = order.mode === 'pickup' ? 0 : (parseFee(input ? input.value : feeValue(order)) ?? 0);
+        body = { deliveryFeeUSD: fee, status: 'ready' };
+      }
+      const result = await api(`orders/${encodeURIComponent(order.id)}`, { method: 'PUT', body: JSON.stringify(body) });
+      orders = orders.map(o => String(o.id) === String(order.id) ? result.order : o);
+      delete feeDrafts[order.id]; selectedOrderId = order.id;
+      updateTitle(); render(); toast(`✓ ¡Comanda ${order.id} marcada como LISTA! Ya no aparece en pendientes.`);
+    },
+    async quickSetOrderStage(el) {
+      const order = orders.find(o => String(o.id) === el.dataset.orderId); if (!order) return;
+      const targetStatus = el.dataset.status;
+      let body = { status: targetStatus };
+      if (!isConfirmed(order)) {
+        const input = document.querySelector(`[data-order-fee="${order.id}"]`);
+        const fee = order.mode === 'pickup' ? 0 : (parseFee(input ? input.value : feeValue(order)) ?? 0);
+        body = { deliveryFeeUSD: fee, status: targetStatus };
+      }
+      const result = await api(`orders/${encodeURIComponent(order.id)}`, { method: 'PUT', body: JSON.stringify(body) });
+      orders = orders.map(o => String(o.id) === String(order.id) ? result.order : o);
+      delete feeDrafts[order.id]; selectedOrderId = order.id;
+      updateTitle(); render(); toast(`Comanda ${order.id}: ${stageLabel(result.order)}.`);
+    },
+    stepProductPrice(el) {
+      const i = Number(el.dataset.i), step = Number(el.dataset.step);
+      const p = data.products[i]; if (!p) return;
+      p.price_usd = Math.max(0, round2((Number(p.price_usd) || 0) + step));
+      markDirty(); $('#plist').innerHTML = productList();
+    },
     productFilter(el) { productFilter = el.dataset.filter; render(); },
     productCatFilter(el) { productCatFilter = el.dataset.cat; render(); },
     goNoPhoto() { productFilter = 'sinfoto'; productCatFilter = 'todas'; switchTab('productos'); },

@@ -50,7 +50,7 @@ async function waitForServer(url, child) {
   ok(`Catálogo de ${catalog.length} productos válido y fácil de editar.`);
 
   const soon = catalog.filter(p => p.is_coming_soon);
-  assert.deepEqual(soon.map(p => p.slug).sort(), ['brownies-proximamente', 'sorpresa-dulce-proximamente']);
+  assert.deepEqual(soon.map(p => p.slug).sort(), ['sorpresa-dulce-proximamente']);
   const sunday = catalog.filter(p => p.category === 'Pollo asado');
   assert.equal(sunday.length, 2);
   assert.ok(sunday.every(p => JSON.stringify(p.availability_days) === '[0]'));

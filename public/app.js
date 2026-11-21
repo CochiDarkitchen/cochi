@@ -310,7 +310,7 @@
     prepReveal($$('.featured-card', target));
   }
   function getMenuProducts() {
-    return products.filter(p => p.is_visible && !p.is_coming_soon).sort((a,b) => (a.brand === 'dulce' ? 1 : 0) - (b.brand === 'dulce' ? 1 : 0) || a.sort_order - b.sort_order);
+    return products.filter(p => p.is_visible && p.brand !== 'dulce' && !p.is_coming_soon).sort((a,b) => a.sort_order - b.sort_order);
   }
   const QUICK_FILTER_LABELS = { favoritos: '🔥 Favoritos', promo: '🍟 Con promo', compartir: '🍖 Para compartir', economicos: '💸 Hasta $8', dulce: '🍫 Postres' };
   function matchesQuickFilter(product, qf = activeQuickFilter) {
@@ -466,12 +466,25 @@
     prepReveal($$('.product-card', target));
   }
   function renderDulceFeatured() {
-    const product = products.find(p => p.slug === 'marquesa-chocolate' && p.is_visible) || products.find(p => p.brand === 'dulce' && !p.is_coming_soon && p.is_visible);
-    if (!product) {
-      $('#dulceFeatured').hidden = true;
+    const target = $('#dulceFeatured');
+    if (!target) return;
+    const dulceItems = products
+      .filter(p => p.is_visible && p.brand === 'dulce' && (!p.is_coming_soon || p.price_usd > 0))
+      .sort((a, b) => a.sort_order - b.sort_order);
+    if (!dulceItems.length) {
+      target.hidden = true;
       return;
     }
-    $('#dulceFeatured').innerHTML = `<div class="dulce-product__thumb"><img src="/assets/brand/dulce-isotipo-chocolate.png" alt="" width="58" height="62"></div><div class="dulce-product__text"><span>EL CLÁSICO DULCE</span><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.description)}</small><b>${currencyUSD(product.price_usd)}${getConvertedPrice(product.price_usd) !== null ? ' · ' + currencyVES(getConvertedPrice(product.price_usd)) : ''}</b></div><button class="round-add round-add--dulce" type="button" data-product-slug="${escapeHtml(product.slug)}" aria-label="Elegir ${escapeHtml(product.name)}">+</button>`;
+    target.hidden = false;
+    target.innerHTML = dulceItems.map((product, idx) => {
+      const photo = safeAssetPath(product.image);
+      const badge = product.tag ? escapeHtml(product.tag.toUpperCase()) : idx === 0 ? 'EL CLÁSICO DULCE' : 'PURO CHOCOLATE';
+      const ves = getConvertedPrice(product.price_usd);
+      const thumb = photo
+        ? `<div class="dulce-product__thumb dulce-product__thumb--photo"><img src="${escapeHtml(photo)}" alt="${escapeHtml(product.name)}" width="76" height="76" loading="lazy"></div>`
+        : `<div class="dulce-product__thumb"><img src="/assets/brand/dulce-isotipo-chocolate.png" alt="" width="58" height="62"></div>`;
+      return `<article class="dulce-product" data-product-card="${escapeHtml(product.slug)}">${thumb}<div class="dulce-product__text"><span>${badge}</span><strong><button type="button" class="product-card__open" data-product-slug="${escapeHtml(product.slug)}">${escapeHtml(product.name)}</button></strong><small>${escapeHtml(product.description)}</small><div class="dulce-product__bottom"><b>${currencyUSD(product.price_usd)}${ves !== null ? ` <em>· ${currencyVES(ves)}</em>` : ''}</b><div class="product-card__action" data-card-action="${escapeHtml(product.slug)}">${cardActionMarkup(product)}</div></div></div></article>`;
+    }).join('');
   }
 
   function lineKey(slug, selections, note) {
@@ -1364,10 +1377,8 @@
     const intro = $('#intro');
     return new Promise(resolve => {
       const finish = () => { document.body.classList.add('is-ready'); resolve(); };
-      // Un cliente con hambre no debe esperar cada vez: la intro completa sale una vez por semana,
-      // y nunca cuando llega desde el enlace de un plato compartido.
-      let seen = /^#producto=/.test(location.hash || '');
-      try { seen = seen || Date.now() - Number(localStorage.getItem(INTRO_KEY) || 0) < INTRO_EVERY_MS; } catch { /* storage blocked */ }
+      // Se salta automáticamente solo cuando el cliente entra directo al enlace de un plato compartido.
+      const seen = /^#producto=/.test(location.hash || '');
       if (!intro || seen) { intro?.remove(); finish(); return; }
       document.documentElement.classList.add('is-intro'); setPageInert(true);
       let done = false;
@@ -1381,7 +1392,7 @@
         window.setTimeout(finish, reducedMotion ? 0 : 450);
         window.setTimeout(() => intro.remove(), reducedMotion ? 5 : 1000);
       };
-      window.setTimeout(dismiss, reducedMotion ? 180 : 3400);
+      window.setTimeout(dismiss, reducedMotion ? 180 : 3950);
       $('#skipIntro')?.addEventListener('click', event => { event.stopPropagation(); dismiss(); });
       intro.addEventListener('click', dismiss, { once: true });
     });
@@ -1489,6 +1500,10 @@
       const qfButton = event.target.closest('[data-qf]');
       if (qfButton) {
         const qf = qfButton.dataset.qf || '';
+        if (qf === 'dulce') {
+          $('#cochi-dulce')?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' });
+          return;
+        }
         activeQuickFilter = activeQuickFilter === qf ? '' : qf;
         renderProducts();
         return;

@@ -335,3 +335,147 @@ body.modal-open{overflow:hidden}
 .vchart__track i{display:block;width:100%;background:linear-gradient(180deg,var(--red),var(--red-deep));border-radius:8px 8px 0 0;transition:height .4s cubic-bezier(.2,1,.3,1)}
 .vchart__lbl{font-size:10px;font-weight:700;color:var(--soft);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 @media (max-width:560px){.vchart{gap:3px;padding:12px 6px 6px;height:140px}.vchart__val,.vchart__lbl{font-size:8.5px}}
+
+/* =====================================================================
+   DISEÑO TIPO CAJA / POS MODERNO (Inspirado en Restoe Cashier)
+   ===================================================================== */
+:root{--pos-bg:#f4f5f8;--pos-card:#ffffff;--pos-border:#e6e8f0;--pos-shadow:0 8px 24px -10px rgba(20,24,40,.08)}
+body{background:var(--pos-bg)}
+.card,.item,.prow{background:var(--pos-card);border:1px solid var(--pos-border);box-shadow:var(--pos-shadow)}
+.top{background:#fff;border-bottom:1px solid var(--pos-border);padding:12px 20px;box-shadow:0 4px 16px rgba(0,0,0,.03)}
+.top-profile{display:none;align-items:center;gap:9px;padding:4px 12px 4px 6px;border-radius:999px;background:var(--pos-bg);border:1px solid var(--pos-border);margin-left:4px}
+.top-profile img{width:28px;height:28px;border-radius:50%;object-fit:contain;background:var(--cream);padding:3px}
+.top-profile div{display:grid;line-height:1.15;text-align:left}
+.top-profile strong{font-size:12px;font-weight:800}
+.top-profile small{font-size:10px;color:var(--soft);font-weight:700}
+@media (min-width:760px){.top-profile{display:inline-flex}}
+
+.tab__ico{display:inline-grid;place-items:center;width:18px;height:18px;flex:none}
+.tab__ico svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* Shell de escritorio con barra lateral vertical izquierda tipo POS */
+@media (min-width:960px){
+  #app:not([hidden]){
+    display:grid;
+    grid-template-columns:228px minmax(0,1fr);
+    grid-template-rows:auto auto 1fr;
+    grid-template-areas:"top top" "nav banner" "nav main";
+    min-height:100dvh;
+    align-items:start;
+  }
+  .top{grid-area:top;position:sticky;top:0;z-index:30}
+  .tabs{
+    grid-area:nav;
+    position:sticky;
+    top:65px;
+    height:calc(100dvh - 65px - 68px);
+    flex-direction:column;
+    align-items:stretch;
+    justify-content:flex-start;
+    gap:5px;
+    padding:16px 12px;
+    background:#fff;
+    border-right:1px solid var(--pos-border);
+    border-bottom:0;
+    overflow-y:auto;
+  }
+  .tab{
+    width:100%;
+    justify-content:flex-start;
+    min-height:44px;
+    padding:0 14px;
+    border:0;
+    border-radius:14px;
+    font-size:13.5px;
+    color:#4c515c;
+    background:transparent;
+  }
+  .tab:hover:not([aria-current=page]){background:#f1f3f8;color:var(--ink);transform:none}
+  .tab[aria-current=page]{background:var(--red);color:#fff;box-shadow:0 8px 18px -6px rgba(235,20,12,.45)}
+  .tab__badge{margin-left:auto}
+  .banner{grid-area:banner;margin:14px 24px 0}
+  main{grid-area:main;max-width:1360px;width:100%;padding:20px 24px 40px;margin:0}
+}
+
+/* ---- Botón "¡Orden Lista!" en 1 toque ---- */
+.btn--ready{background:#1c7a3d;border-color:#1c7a3d;color:#fff;box-shadow:0 6px 16px -4px rgba(28,122,61,.38)}
+.btn--ready:hover:not([disabled]){background:#145c2c;border-color:#145c2c}
+.btn--wide{width:100%}
+.metric--ready{border-color:#bfe3cb;background:#f2fbf5}
+.metric--ready strong{color:#1c7a3d}
+.mini-order-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.fee-box__btns{display:flex;flex-wrap:wrap;gap:8px;padding-top:4px}
+.fee-box__btns .btn--ready{flex:1.2}
+@media (max-width:520px){.mini-order-row{grid-template-columns:1fr}.mini-order-row .btn--ready{width:100%}}
+
+/* ---- Tarjetas de Categorías Tipo POS ("12 en stock") ---- */
+.pos-cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px}
+.pos-cat-card{display:flex;align-items:center;gap:11px;padding:12px 14px;border:1px solid var(--pos-border);border-radius:16px;background:#fff;color:var(--ink);text-align:left;cursor:pointer;transition:transform .18s,box-shadow .18s,background .18s,border-color .18s;box-shadow:var(--pos-shadow)}
+.pos-cat-card:hover{transform:translateY(-2px);border-color:var(--red)}
+.pos-cat-card__ico{width:40px;height:40px;border-radius:12px;background:var(--pos-bg);color:var(--ink);display:grid;place-items:center;flex:none;transition:background .18s,color .18s}
+.pos-cat-card__ico svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.pos-cat-card__copy{display:grid;gap:2px;min-width:0}
+.pos-cat-card__copy strong{font-size:13.5px;font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pos-cat-card__copy small{font-size:11.5px;color:var(--soft);font-weight:700}
+.pos-cat-card.is-on{background:var(--red);border-color:var(--red);color:#fff;box-shadow:0 12px 24px -8px rgba(235,20,12,.45)}
+.pos-cat-card.is-on .pos-cat-card__ico{background:#fff;color:var(--red)}
+.pos-cat-card.is-on .pos-cat-card__copy small{color:rgba(255,255,255,.88)}
+
+/* ---- Cuadrícula de Productos Tipo POS (como la imagen de referencia) ---- */
+.pos-cat-section{display:grid;gap:10px}
+.pos-product-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;align-items:start}
+.pos-pcard{display:grid;gap:12px;padding:16px;border-radius:20px;background:#fff}
+.pos-pcard.is-open{grid-column:1/-1}
+.pos-pcard.is-out{border-color:#f3b8b4;background:#fff9f8}
+.pos-pcard__top{display:grid;grid-template-columns:68px minmax(0,1fr);gap:13px;align-items:start}
+.pos-pcard__thumb{width:68px;height:68px;border-radius:16px;background:var(--pos-bg)}
+.pos-pcard__copy{display:grid;gap:4px;min-width:0}
+.pos-pcard__copy strong{font-size:15px;font-weight:800;line-height:1.25}
+.pos-pcard__desc{margin:0;font-size:12px;color:var(--soft);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pos-pcard__bottom{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}
+.pos-pcard__price{display:grid;gap:1px}
+.pos-pcard__price strong{font-size:21px;font-weight:900;letter-spacing:-.04em;line-height:1}
+.pos-pcard__price small{font-size:11.5px;color:var(--soft);font-weight:700}
+.pos-pcard__stepper{display:inline-flex;align-items:center;gap:4px;padding:4px;border-radius:999px;background:var(--pos-bg);border:1px solid var(--pos-border)}
+.pos-pcard__stepper input{width:64px;min-height:32px;height:32px;padding:0 4px;border:0;background:transparent;font-size:14px;font-weight:800;text-align:center;-moz-appearance:textfield;appearance:textfield}
+.pos-pcard__stepper input::-webkit-outer-spin-button,.pos-pcard__stepper input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.pos-step-btn{width:32px;height:32px;border:0;border-radius:50%;background:#fff;color:var(--ink);font-size:17px;font-weight:800;line-height:1;display:grid;place-items:center;cursor:pointer;box-shadow:0 2px 5px rgba(0,0,0,.06);transition:transform .15s,background .15s}
+.pos-step-btn:hover{transform:scale(1.06)}
+.pos-step-btn--plus{background:var(--red);color:#fff}
+
+/* ---- Diseño de 2 Paneles en Comandas + Panel Derecho "Invoice / Resumen de Cobro" ---- */
+.pos-orders-layout{display:grid;gap:18px;align-items:start}
+@media (min-width:1040px){
+  .pos-orders-layout{grid-template-columns:minmax(0,1fr) 360px}
+  .pos-invoice{position:sticky;top:84px}
+}
+.order-card.is-selected{border-color:var(--ink);box-shadow:0 12px 30px -12px rgba(0,0,0,.18)}
+.pos-invoice{display:grid;gap:16px;padding:20px;border-radius:24px;background:#fff}
+.pos-invoice__head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.pos-invoice__head h3{font-size:17px;margin-top:2px}
+.pos-invoice__items{display:grid;gap:12px;max-height:310px;overflow-y:auto;padding-right:2px}
+.inv-line{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:11px;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--pos-border)}
+.inv-line:last-child{border-bottom:0;padding-bottom:0}
+.inv-line__thumb{width:52px;height:52px;border-radius:14px}
+.inv-line__copy{display:grid;gap:2px;min-width:0}
+.inv-line__copy strong{font-size:13.5px;line-height:1.25}
+.inv-line__copy span{font-size:12px;font-weight:800;color:var(--soft)}
+.inv-line__copy small{font-size:11px;color:var(--soft);line-height:1.35}
+.inv-line__price{font-size:14.5px;font-weight:900;white-space:nowrap;align-self:end}
+
+.pos-invoice__summary{display:grid;gap:8px;padding:15px;border-radius:18px;background:var(--pos-bg)}
+.pos-invoice__summary h4{margin:0 0 4px;font-size:14px;letter-spacing:-.02em}
+.pos-invoice__row{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--soft);font-weight:600}
+.pos-invoice__row strong{color:var(--ink);font-weight:800}
+.pos-invoice__divider{border:0;border-top:1.5px dashed #cfd4e2;margin:4px 0}
+.pos-invoice__row--total{font-size:15px;color:var(--ink);font-weight:800}
+.pos-invoice__row--total strong{font-size:17px;font-weight:900}
+.pos-invoice__row--bs{font-size:12px}
+
+.pos-stage-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pos-stage-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:10px 6px;border:1.5px solid var(--pos-border);border-radius:14px;background:var(--pos-bg);color:var(--soft);font:inherit;font-size:11px;font-weight:800;text-align:center;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .15s}
+.pos-stage-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.pos-stage-btn:hover{border-color:var(--ink);color:var(--ink);transform:translateY(-1px)}
+.pos-stage-btn.is-on{background:#fff;border-color:var(--red);color:var(--red);box-shadow:0 4px 12px rgba(235,20,12,.14)}
+.pos-stage-btn--ready.is-on{border-color:#1c7a3d;color:#1c7a3d;box-shadow:0 4px 12px rgba(28,122,61,.16)}
+.pos-invoice__actions{display:grid;gap:8px}
