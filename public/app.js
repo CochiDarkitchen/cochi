@@ -157,38 +157,49 @@
       if (!entry || !entry.open) continue;
       if (offset === 0 && toMinutes(entry.from) <= now.minutes) continue;
       const when = offset === 0 ? 'hoy' : offset === 1 ? 'mañana' : `el ${DAY_NAMES[day]}`;
-      return { open: false, title: 'Cerrado ahora', detail: entry.from === '00:00' ? `Abrimos ${when}` : `Abrimos ${when} a las ${fmtHour(entry.from)}` };
+      return { open: false, reserve: true, title: 'Reservas abiertas', detail: entry.from === '00:00' ? `Entregas ${when} · Agenda hoy tu pedido` : `Abrimos ${when} a las ${fmtHour(entry.from)} · Reserva hoy` };
     }
-    return { open: false, title: 'Cerrado ahora', detail: 'Vuelve pronto' };
+    return { open: false, reserve: true, title: 'Reservas abiertas', detail: 'Agenda tu pedido entre semana' };
   }
   function renderLiveStatus() {
     const state = liveStatus();
     $$('[data-live-status]').forEach(el => {
-      el.classList.toggle('is-open', state.open); el.classList.toggle('is-closed', !state.open); el.hidden = false;
+      el.classList.toggle('is-open', state.open); el.classList.toggle('is-reserve', Boolean(state.reserve)); el.classList.toggle('is-closed', !state.open && !state.reserve); el.hidden = false;
       el.innerHTML = `<i aria-hidden="true"></i><strong>${escapeHtml(state.title)}</strong><span>${escapeHtml(state.detail)}</span>`;
     });
   }
+  function cartRequiresReservation() {
+    if (!isOrderDay()) return true;
+    return cart.some(line => productAvailability(productFromCatalog(line.slug) || {}).isReservationOnly);
+  }
   function orderScheduleMessage() {
     if (config.ordersPaused) return 'Cochi pausó los pedidos por ahora. Puedes explorar el menú y volver pronto.';
-    return `${sentence(`Cochi recibe pedidos ${scheduleSummary()}`)} Puedes explorar el menú y preparar tu selección; vuelve en ese horario para enviarla por WhatsApp.`;
+    if (cart.some(line => productAvailability(productFromCatalog(line.slug) || {}).isReservationOnly)) {
+      return '📅 Tu pedido incluye un plato de día especial (ej. domingo). Al continuar podrás elegir el día y la hora de tu reserva.';
+    }
+    return `📅 Reserva entre semana disponible: ${sentence(`Cochi entrega pedidos ${scheduleSummary()}`)} Arma tu pedido hoy y elige el día y la hora de tu reserva al continuar.`;
   }
   function updateScheduleNotice() {
     const note = $('#orderScheduleNote');
+    const mustReserve = cartRequiresReservation();
     if (note) {
-      note.hidden = isOrderDay();
+      note.hidden = !config.ordersPaused && !mustReserve;
       note.textContent = orderScheduleMessage();
-      note.classList.toggle('is-closed', !isOrderDay());
+      note.classList.toggle('is-closed', Boolean(config.ordersPaused));
+      note.classList.toggle('is-reserve', !config.ordersPaused && mustReserve);
     }
     $$('[data-schedule]').forEach(el => { el.textContent = sentence(el.dataset.schedule === 'work' ? `Trabajamos ${scheduleSummary()}` : `Pedidos ${scheduleSummary()}`); });
     renderLiveStatus();
     const button = $('#startCheckout');
     if (button) {
       const needsReview = cart.some(line => line.needsReview || !productAvailability(productFromCatalog(line.slug) || {}).canOrder);
-      button.disabled = !isOrderDay() || cart.length === 0 || needsReview;
+      button.disabled = Boolean(config.ordersPaused) || cart.length === 0 || needsReview;
       button.setAttribute('aria-describedby', 'orderScheduleNote');
-      button.innerHTML = isOrderDay()
-        ? 'Continuar con mis datos <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg>'
-        : 'Fuera del horario de pedidos';
+      button.innerHTML = config.ordersPaused
+        ? 'Pedidos en pausa temporal'
+        : mustReserve
+          ? 'Reservar mi pedido <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg>'
+          : 'Continuar con mis datos <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg>';
     }
   }
 
@@ -246,9 +257,49 @@
       featured: Boolean(row.featured),
       brand: row.brand === 'dulce' ? 'dulce' : 'cochi',
       tag: String(row.tag ?? '').slice(0, 16),
+      serves: String(row.serves ?? '').slice(0, 32),
       sort_order: Number(row.sort_order ?? 999),
       options: Array.isArray(row.options) ? row.options : []
     };
+  }
+  const DEFAULT_SERVES = {
+    'costilla-medio-kilo-sola': '2 personas', 'costilla-kilo-sola': '3–4 personas',
+    'bandeja-3-carnes': '2–3 personas', 'bandeja-costilla-lomito': '2 personas', 'bandeja-costilla-pollo': '2 personas',
+    'arroz-mega-box': '2 personas', 'arroz-especial-alitas': '1–2 personas', 'arroz-especial-costillas': '1–2 personas',
+    'pollo-medio': '2 personas', 'pollo-entero': '3–4 personas',
+    'ensalada-cesar': '1–2 personas', 'ensalada-cesar-pollo': '1–2 personas', 'papas-grandes': '2 personas',
+    'refresco-litro': '2–3 personas', 'refresco-dos-litros': '4–5 personas'
+  };
+  function productServes(product) {
+    if (!product) return '1 persona';
+    if (product.serves && String(product.serves).trim()) return String(product.serves).trim();
+    if (DEFAULT_SERVES[product.slug]) return DEFAULT_SERVES[product.slug];
+    if (/kilo|entero/i.test(product.name)) return '3–4 personas';
+    if (/mega|medio|bandeja/i.test(product.name)) return '2 personas';
+    return '1 persona';
+  }
+  function productServesRange(product) {
+    const label = productServes(product);
+    const nums = (label.match(/\d+/g) || []).map(Number).filter(n => n > 0);
+    if (!nums.length) return [1, 1];
+    return [nums[0], nums[nums.length - 1]];
+  }
+  function cartDinersSummary() {
+    let minTotal = 0, maxTotal = 0;
+    cart.forEach(line => {
+      const p = productFromCatalog(line.slug);
+      if (!p) return;
+      const cat = normalizeText(p.category);
+      if (/bebida|postre|dulce/.test(cat) || p.brand === 'dulce') return;
+      const isSide = /adicional/.test(cat) || /papas-pequenas/.test(p.slug);
+      const [lo, hi] = productServesRange(p);
+      const factor = isSide ? 0.35 : 1;
+      minTotal += lo * line.quantity * factor;
+      maxTotal += hi * line.quantity * factor;
+    });
+    const lo = Math.max(1, Math.round(minTotal || 1));
+    const hi = Math.max(lo, Math.round(maxTotal || lo));
+    return lo === hi ? `${lo} ${lo === 1 ? 'persona' : 'personas'}` : `${lo} a ${hi} personas`;
   }
   function productFromCatalog(slug) {
     return products.find(product => product.slug === slug || product.id === slug);
@@ -261,7 +312,7 @@
       const day = ({ Sun:0, Mon:1, Tue:2, Wed:3, Thu:4, Fri:5, Sat:6 })[weekday];
       if (!product.availability_days.includes(day)) {
         const names = product.availability_days.map(d => ({ 0: 'domingo', 1: 'lunes', 2: 'martes', 3: 'miércoles', 4: 'jueves', 5: 'viernes', 6: 'sábado' }[d])).filter(Boolean);
-        return { canOrder: false, type: 'day', label: `SOLO ${names.join(' / ').toUpperCase()}`, reason: `Este producto se ofrece solo ${names.join(' / ')}.` };
+        return { canOrder: true, isReservationOnly: true, type: 'day', label: `RESERVA · ${names.join(' / ').toUpperCase()}`, reason: `Disponible para reservar para el ${names.join(' / ')}.` };
       }
     }
     return { canOrder: true, type: 'available', label: '', reason: '' };
@@ -312,12 +363,13 @@
   function getMenuProducts() {
     return products.filter(p => p.is_visible && p.brand !== 'dulce' && !p.is_coming_soon).sort((a,b) => a.sort_order - b.sort_order);
   }
-  const QUICK_FILTER_LABELS = { favoritos: '🔥 Favoritos', promo: '🍟 Con promo', compartir: '🍖 Para compartir', economicos: '💸 Hasta $8', dulce: '🍫 Postres' };
+  const QUICK_FILTER_LABELS = { favoritos: '🔥 Favoritos', individual: '👤 1 persona', compartir: '👥 2+ personas', promo: '🍟 Con promo', economicos: '💸 Hasta $8', dulce: '🍫 Postres' };
   function matchesQuickFilter(product, qf = activeQuickFilter) {
     if (!qf) return true;
     if (qf === 'favoritos') return Boolean(product.featured);
     if (qf === 'promo') return Boolean(ruleForProduct(product));
-    if (qf === 'compartir') return product.price_usd >= 11 || /bandeja|kilo|entero|mega/i.test(`${product.name} ${product.category}`);
+    if (qf === 'individual') return productServesRange(product)[1] === 1;
+    if (qf === 'compartir') return productServesRange(product)[1] >= 2;
     if (qf === 'economicos') return product.price_usd > 0 && product.price_usd <= 8;
     if (qf === 'dulce') return product.brand === 'dulce' || /postre|dulce/i.test(product.category);
     return true;
@@ -401,6 +453,9 @@
   function productMetaPills(product) {
     if (product.is_coming_soon) return '';
     const pills = [];
+    const serves = productServes(product);
+    const [, maxP] = productServesRange(product);
+    pills.push(`<span class="product-card__pill product-card__pill--serves" title="Rendimiento aproximado del platillo">${maxP >= 2 ? '👥' : '👤'} Comen: ${escapeHtml(serves)}</span>`);
     const promo = ruleForProduct(product);
     const promoProd = promo ? productFromCatalog(promo.add_slug) : null;
     if (promo && promoProd && productAvailability(promoProd).canOrder) {
@@ -479,11 +534,13 @@
     target.innerHTML = dulceItems.map((product, idx) => {
       const photo = safeAssetPath(product.image);
       const badge = product.tag ? escapeHtml(product.tag.toUpperCase()) : idx === 0 ? 'EL CLÁSICO DULCE' : 'PURO CHOCOLATE';
+      const serves = productServes(product);
+      const [, maxP] = productServesRange(product);
       const ves = getConvertedPrice(product.price_usd);
       const thumb = photo
         ? `<div class="dulce-product__thumb dulce-product__thumb--photo"><img src="${escapeHtml(photo)}" alt="${escapeHtml(product.name)}" width="76" height="76" loading="lazy"></div>`
         : `<div class="dulce-product__thumb"><img src="/assets/brand/dulce-isotipo-chocolate.png" alt="" width="58" height="62"></div>`;
-      return `<article class="dulce-product" data-product-card="${escapeHtml(product.slug)}">${thumb}<div class="dulce-product__text"><span>${badge}</span><strong><button type="button" class="product-card__open" data-product-slug="${escapeHtml(product.slug)}">${escapeHtml(product.name)}</button></strong><small>${escapeHtml(product.description)}</small><div class="dulce-product__bottom"><b>${currencyUSD(product.price_usd)}${ves !== null ? ` <em>· ${currencyVES(ves)}</em>` : ''}</b><div class="product-card__action" data-card-action="${escapeHtml(product.slug)}">${cardActionMarkup(product)}</div></div></div></article>`;
+      return `<article class="dulce-product" data-product-card="${escapeHtml(product.slug)}">${thumb}<div class="dulce-product__text"><span>${badge} · <i>${maxP >= 2 ? '👥' : '👤'} ${escapeHtml(serves)}</i></span><strong><button type="button" class="product-card__open" data-product-slug="${escapeHtml(product.slug)}">${escapeHtml(product.name)}</button></strong><small>${escapeHtml(product.description)}</small><div class="dulce-product__bottom"><b>${currencyUSD(product.price_usd)}${ves !== null ? ` <em>· ${currencyVES(ves)}</em>` : ''}</b><div class="product-card__action" data-card-action="${escapeHtml(product.slug)}">${cardActionMarkup(product)}</div></div></div></article>`;
     }).join('');
   }
 
@@ -616,13 +673,16 @@
     $('#mobileOrderBar')?.classList.toggle('is-visible', count > 0);
     document.body.classList.toggle('has-cart', count > 0);
     const mobileTotal = $('#mobileOrderBar [data-mobile-total]');
-    if (mobileTotal) mobileTotal.textContent = currencyUSD(cartProductTotal());
+    if (mobileTotal) mobileTotal.textContent = count > 0 ? `${currencyUSD(cartProductTotal())} · 🍽️ ${cartDinersSummary()}` : currencyUSD(0);
     const empty = cart.length === 0;
     renderCartUpsells(); renderCartSuggestions(); refreshCardActions(); renderRepeat();
     $('#cartEmpty').hidden = !empty;
     $('#cartLines').hidden = empty;
     $('#cartBottom').hidden = empty;
-    $('#startCheckout').disabled = empty || !isOrderDay();
+    const dinersBar = $('#cartDinersBar'), keepBtn = $('#keepShoppingBtn');
+    if (dinersBar) dinersBar.hidden = empty;
+    if (keepBtn) keepBtn.hidden = empty;
+    $('#startCheckout').disabled = empty || Boolean(config.ordersPaused);
     const savingsEl = $('#cartSavingsBanner');
     if (empty) {
       $('#cartLines').innerHTML = '';
@@ -630,7 +690,11 @@
       $('#cartSubtotalVes').textContent = '—';
       $('#cartRateNote').textContent = cartRateText();
       if (savingsEl) savingsEl.hidden = true;
+      updateScheduleNotice();
       return;
+    }
+    if (dinersBar) {
+      dinersBar.innerHTML = `<span class="cart-diners-bar__item">🛍️ <strong>${count}</strong> ${count === 1 ? 'unidad' : 'unidades'}</span><span class="cart-diners-bar__sep" aria-hidden="true">·</span><span class="cart-diners-bar__item">🍽️ Alcanza aprox. para <strong>${escapeHtml(cartDinersSummary())}</strong></span>`;
     }
     const totalSavings = cartPromoSavings() + couponDiscount();
     if (savingsEl) {
@@ -640,13 +704,17 @@
     $('#cartLines').innerHTML = cart.map(line => {
       const product = productFromCatalog(line.slug);
       if (!product) return '';
+      const serves = productServes(product);
+      const [, maxP] = productServesRange(product);
       const optionText = line.selections.map(s => `${escapeHtml(s.groupName)}: ${escapeHtml(s.choiceLabel)}${s.quantity > 1 ? ` x${s.quantity}` : ''}`).join(' · ');
       const detailParts = [];
       if (optionText) detailParts.push(optionText);
       if (line.note) detailParts.push(`Nota: ${escapeHtml(line.note)}`);
       if (line.promo) { const promoRule = upsellRule(line.promo); if (promoRule && promoSaving(promoRule) > 0) detailParts.push(`Promo con tu pedido: ahorras ${currencyUSD(promoSaving(promoRule))} c/u`); }
       if (line.needsReview) detailParts.push('<strong style="color:#b30e08">Revisa las opciones antes de continuar.</strong>');
-      return `<article class="cart-line" data-cart-line="${escapeHtml(line.key)}"><div class="cart-line__thumb" aria-hidden="true">${upsellThumb(product)}</div><div class="cart-line__body"><div class="cart-line__name">${escapeHtml(product.name)}${line.promo ? '<span class="promo-tag">PROMO</span>' : ''}</div>${detailParts.length ? `<div class="cart-line__details">${detailParts.join('<br>')}</div>` : ''}<div class="cart-line__actions"><div class="qty-stepper"><button type="button" data-line-qty="-1" data-line-key="${escapeHtml(line.key)}" aria-label="Disminuir cantidad">−</button><span>${line.quantity}</span><button type="button" data-line-qty="1" data-line-key="${escapeHtml(line.key)}" aria-label="Aumentar cantidad">+</button></div><span class="cart-line__unit">${currencyUSD(lineUnitPrice(line))} c/u</span>${line.promo ? '' : `<button type="button" class="line-edit" data-edit-line="${escapeHtml(line.key)}">Editar</button>`}<button type="button" class="cart-line__remove" data-remove-line="${escapeHtml(line.key)}">Eliminar</button></div></div><div class="cart-line__total">${currencyUSD(lineUnitPrice(line) * line.quantity)}</div></article>`;
+      const lineUsd = lineUnitPrice(line) * line.quantity;
+      const lineVes = getConvertedPrice(lineUsd);
+      return `<article class="cart-line" data-cart-line="${escapeHtml(line.key)}"><div class="cart-line__thumb" aria-hidden="true">${upsellThumb(product)}</div><div class="cart-line__body"><div class="cart-line__name">${escapeHtml(product.name)}${line.promo ? '<span class="promo-tag">PROMO</span>' : ''}<span class="cart-line__serves">${maxP >= 2 ? '👥' : '👤'} ${escapeHtml(serves)}</span></div>${detailParts.length ? `<div class="cart-line__details">${detailParts.join('<br>')}</div>` : ''}<div class="cart-line__actions"><div class="qty-stepper"><button type="button" data-line-qty="-1" data-line-key="${escapeHtml(line.key)}" aria-label="Disminuir cantidad">−</button><span>${line.quantity}</span><button type="button" data-line-qty="1" data-line-key="${escapeHtml(line.key)}" aria-label="Aumentar cantidad">+</button></div><span class="cart-line__unit">${currencyUSD(lineUnitPrice(line))} c/u</span>${line.promo ? '' : `<button type="button" class="line-edit" data-edit-line="${escapeHtml(line.key)}">Editar</button>`}<button type="button" class="cart-line__remove" data-remove-line="${escapeHtml(line.key)}">Quitar</button></div></div><div class="cart-line__total"><strong>${currencyUSD(lineUsd)}</strong>${lineVes !== null ? `<small>${currencyVES(lineVes)}</small>` : ''}</div></article>`;
     }).join('');
     const total = cartProductTotal();
     $('#cartSubtotalUsd').textContent = currencyUSD(total);
@@ -654,9 +722,7 @@
     $('#cartSubtotalVes').textContent = ves === null ? 'No disponible' : currencyVES(ves);
     $('#cartSubtotalVesRow').hidden = ves === null;
     $('#cartRateNote').textContent = cartRateText();
-    const invalid = cart.some(line => line.needsReview || !productAvailability(productFromCatalog(line.slug) || {}).canOrder);
-    $('#startCheckout').disabled = invalid || !isOrderDay();
-    $('#startCheckout').title = invalid ? 'Revisa las opciones o disponibilidad de los productos.' : '';
+    updateScheduleNotice();
     if ($('#checkoutView').hidden === false) renderCheckoutSummary();
   }
   function haptic() { try { navigator.vibrate?.(12); } catch { /* sin vibración */ } }
@@ -753,7 +819,10 @@
     const upsellBlock = rule && upProduct && productAvailability(upProduct).canOrder
       ? `<label class="upsell-card"><input type="checkbox" id="upsellCheck" data-upsell-rule="${escapeHtml(rule.id)}"><span class="upsell-card__img">${upsellThumb(upProduct)}</span><span class="upsell-card__copy"><strong>${escapeHtml(rule.title)}</strong><small>${escapeHtml(upProduct.name)} por ${currencyUSD(promoPrice(rule))}${promoSaving(rule) > 0 ? ` <s>${currencyUSD(upProduct.price_usd)}</s>` : ''}</small></span>${promoSaving(rule) > 0 ? `<span class="upsell-card__save">Ahorras ${currencyUSD(promoSaving(rule))}</span>` : ''}<span class="upsell-card__tick"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg></span></label>` : '';
     const ves = getConvertedPrice(product.price_usd);
-    $('#productDialogContent').innerHTML = `<div class="product-dialog-content">${visual}<div class="product-dialog__copy"><p class="product-card__category">${escapeHtml(product.category)}${product.tag ? `<span class="dialog-tag">${escapeHtml(product.tag)}</span>` : ''}</p><h2 id="productDialogTitle">${escapeHtml(product.name)}</h2><p>${escapeHtml(product.description)}</p><button type="button" class="share-link" data-share-product="${escapeHtml(product.slug)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg> Compartir este plato</button><div class="product-dialog__price"><strong>${currencyUSD(product.price_usd)}</strong>${ves === null ? '' : `<small>${currencyVES(ves)}</small>`}</div><div id="productDialogOptionGroups">${groupsHtml}</div>${upsellBlock}<label class="product-dialog__note"><span>Observaciones de este producto <small>(opcional)</small></span><textarea id="productNote" maxlength="400" rows="3" placeholder="Ej. detalles para preparar este producto">${escapeHtml(line?.note || '')}</textarea></label><p class="product-dialog__error" id="productDialogError" hidden></p><div class="product-dialog__foot"><div class="product-dialog__quantity"><button type="button" id="modalQtyMinus" aria-label="Disminuir cantidad">−</button><output id="modalQtyValue">${modalQuantity}</output><button type="button" id="modalQtyPlus" aria-label="Aumentar cantidad">+</button></div><button type="button" class="button button--red" id="saveProductToCart">${editKey ? 'Guardar cambios' : 'Añadir al pedido'} <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></button></div></div></div>`;
+    const servesText = productServes(product);
+    const [, maxServes] = productServesRange(product);
+    const servesBadge = `<span class="dialog-serves">${maxServes >= 2 ? '👥' : '👤'} Comen: ${escapeHtml(servesText)}</span>`;
+    $('#productDialogContent').innerHTML = `<div class="product-dialog-content">${visual}<div class="product-dialog__copy"><p class="product-card__category">${escapeHtml(product.category)}${product.tag ? `<span class="dialog-tag">${escapeHtml(product.tag)}</span>` : ''}</p><h2 id="productDialogTitle">${escapeHtml(product.name)}</h2><p>${escapeHtml(product.description)}</p><div class="dialog-meta-row">${servesBadge}<button type="button" class="share-link" data-share-product="${escapeHtml(product.slug)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg> Compartir este plato</button></div><div class="product-dialog__price"><strong>${currencyUSD(product.price_usd)}</strong>${ves === null ? '' : `<small>${currencyVES(ves)}</small>`}</div><div id="productDialogOptionGroups">${groupsHtml}</div>${upsellBlock}<label class="product-dialog__note"><span>Observaciones de este producto <small>(opcional)</small></span><textarea id="productNote" maxlength="400" rows="3" placeholder="Ej. detalles para preparar este producto">${escapeHtml(line?.note || '')}</textarea></label><p class="product-dialog__error" id="productDialogError" hidden></p><div class="product-dialog__foot"><div class="product-dialog__quantity"><button type="button" id="modalQtyMinus" aria-label="Disminuir cantidad">−</button><output id="modalQtyValue">${modalQuantity}</output><button type="button" id="modalQtyPlus" aria-label="Aumentar cantidad">+</button></div><button type="button" class="button button--red" id="saveProductToCart">${editKey ? 'Guardar cambios' : 'Añadir al pedido'} <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></button></div></div></div>`;
     const dialog = $('#productDialog');
     if (!dialog.open) dialog.showModal();
     $('#modalQtyMinus').addEventListener('click', () => { modalQuantity = Math.max(1, modalQuantity - 1); $('#modalQtyValue').textContent = modalQuantity; updateDialogTotal(); });
@@ -925,6 +994,61 @@
     target.innerHTML = modes.map((mode, index) => `<label class="mode-option"><input type="radio" name="orderMode" value="${escapeHtml(mode)}" ${index === 0 ? 'checked' : ''}><span>${icons[mode] || ''}${mode === 'delivery' ? 'Entrega a domicilio' : mode === 'pickup' ? 'Retiro' : escapeHtml(mode)}</span></label>`).join('');
     updateDeliveryFields();
   }
+  function getSelectedTiming() {
+    if (cartRequiresReservation()) return 'reserve';
+    return $('input[name="orderTiming"]:checked', $('#checkoutForm'))?.value || 'today';
+  }
+  function populateReservationDays() {
+    const select = $('#reservationDaySelect'); if (!select) return;
+    const mustSunday = cart.some(line => {
+      const p = productFromCatalog(line.slug);
+      return p && Array.isArray(p.availability_days) && p.availability_days.length === 1 && p.availability_days[0] === 0;
+    });
+    const list = scheduleList();
+    const options = [];
+    const fmt = new Intl.DateTimeFormat('es-VE', { timeZone: 'America/Caracas', weekday: 'long', day: 'numeric', month: 'long' });
+    const wkFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Caracas', weekday: 'short' });
+    for (let offset = 0; offset <= 7; offset++) {
+      if (offset === 0 && !isOrderDay()) continue;
+      const d = new Date(Date.now() + offset * 86400000);
+      const dayNum = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wkFmt.format(d));
+      if (mustSunday && dayNum !== 0) continue;
+      const isOpenSched = list.find(x => x.day === dayNum)?.open;
+      const rawLabel = fmt.format(d);
+      const capLabel = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
+      const tag = offset === 0 ? 'Hoy' : offset === 1 ? 'Mañana' : (!isOpenSched ? 'Entre semana · Reserva' : '');
+      const label = tag ? `${capLabel} (${tag})` : capLabel;
+      options.push({ value: capLabel, label, isOpenSched, dayNum });
+    }
+    const prev = select.value;
+    select.innerHTML = options.map(o => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('');
+    if (prev && options.some(o => o.value === prev)) select.value = prev;
+    else {
+      const firstWeekend = options.find(o => o.isOpenSched);
+      if (firstWeekend) select.value = firstWeekend.value;
+    }
+  }
+  function updateTimingFields() {
+    const form = $('#checkoutForm'); if (!form) return;
+    const mustReserve = cartRequiresReservation();
+    const todayOpt = $('#timingTodayOption');
+    const todayInput = $('input[name="orderTiming"][value="today"]', form);
+    const reserveInput = $('input[name="orderTiming"][value="reserve"]', form);
+    if (todayOpt && todayInput && reserveInput) {
+      todayInput.disabled = mustReserve;
+      todayOpt.classList.toggle('is-disabled', mustReserve);
+      if (mustReserve) reserveInput.checked = true;
+    }
+    populateReservationDays();
+    const isRes = getSelectedTiming() === 'reserve';
+    const box = $('#reservationBox'), lead = $('#reservationLead');
+    if (box) box.hidden = !isRes;
+    if (lead) {
+      lead.textContent = !isOrderDay()
+        ? '📅 Estás reservando en un día entre semana. Elige para qué día y hora deseas programar tu pedido con Cochi.'
+        : '📅 Elige el día y la hora estimada en que deseas recibir o retirar tu reserva.';
+    }
+  }
   function updateDeliveryFields() {
     const mode = getSelectedMode();
     $('#deliveryFields').hidden = mode !== 'delivery';
@@ -939,11 +1063,15 @@
     const couponBox = $('#couponBox'); if (couponBox) couponBox.hidden = !couponsOn; if (!couponsOn) coupon = null;
     const subtotal = cartProductTotal();
     const mode = getSelectedMode();
+    const isRes = getSelectedTiming() === 'reserve';
+    const resDay = $('#reservationDaySelect')?.value || '';
+    const resTime = $('#reservationTimeSelect')?.value || '';
     const fee = cartFee(mode);
     const grand = cartGrandTotal(mode);
     const vesSubtotal = getConvertedPrice(subtotal);
     const vesTotal = getConvertedPrice(grand);
-    let rows = `<div class="checkout-summary__row"><span>Productos (${cart.reduce((a,b)=>a+b.quantity,0)} uds.)</span><strong>${currencyUSD(subtotal)}</strong></div>`;
+    let rows = `<div class="checkout-summary__row"><span>Productos (${cart.reduce((a,b)=>a+b.quantity,0)} uds. · 🍽️ ${escapeHtml(cartDinersSummary())})</span><strong>${currencyUSD(subtotal)}</strong></div>`;
+    if (isRes && resDay) rows += `<div class="checkout-summary__row"><span>📅 Reserva para</span><strong>${escapeHtml(resDay)} · ${escapeHtml(resTime)}</strong></div>`;
     if (coupon) rows += `<div class="checkout-summary__row"><span>Cupón ${escapeHtml(coupon.code)}</span><strong>-${currencyUSD(couponDiscount())}</strong></div>`;
     if (mode === 'delivery') {
       if (fee === null) rows += '<div class="checkout-summary__row"><span>Entrega</span><strong>Por confirmar</strong></div>';
@@ -957,7 +1085,7 @@
     $('#checkoutSummary').innerHTML = rows;
   }
   function validateCheckout(form) {
-    if (!isOrderDay()) return { ok:false, message:orderScheduleMessage() };
+    if (config.ordersPaused) return { ok:false, message:orderScheduleMessage() };
     const data = new FormData(form);
     const name = String(data.get('customerName') || '').trim();
     const mode = String(data.get('orderMode') || getSelectedMode());
@@ -974,7 +1102,7 @@
       const product = productFromCatalog(line.slug);
       return !product || line.needsReview || !productAvailability(product).canOrder;
     });
-    if (unavailable) return { ok:false, message:'Hay un producto agotado, fuera de su día de disponibilidad o con opciones por revisar. Edita el carrito antes de continuar.' };
+    if (unavailable) return { ok:false, message:'Hay un producto agotado o con opciones por revisar. Edita el carrito antes de continuar.' };
     if (invalidFields.length) {
       invalidFields.forEach(([name, message]) => {
         const field = $(`[name="${name}"]`, form);
@@ -997,6 +1125,9 @@
     const fullName = String(data.get('customerName') || '').trim();
     const phone = String(data.get('customerPhone') || '').trim();
     const mode = String(data.get('orderMode') || getSelectedMode());
+    const isRes = getSelectedTiming() === 'reserve';
+    const resDay = String(data.get('reservationDay') || $('#reservationDaySelect')?.value || '').trim();
+    const resTime = String(data.get('reservationTime') || $('#reservationTimeSelect')?.value || '').trim();
     const address = String(data.get('address') || '').trim();
     const sector = String(data.get('sector') || '').trim();
     const reference = String(data.get('reference') || '').trim();
@@ -1004,9 +1135,10 @@
     const modeLabel = mode === 'delivery' ? 'Entrega a domicilio' : mode === 'pickup' ? 'Retiro' : mode;
     const when = new Intl.DateTimeFormat('es-VE', { timeZone: 'America/Caracas', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date());
     const line = '------------------------------';
-    const rows = [`*PEDIDO COCHI Nº ${orderId}*`, when, line, '', '*CLIENTE*', `Nombre: ${fullName}`];
+    const rows = [isRes ? `*RESERVA COCHI Nº ${orderId}*` : `*PEDIDO COCHI Nº ${orderId}*`, when, line, '', '*CLIENTE*', `Nombre: ${fullName}`];
     if (phone) rows.push(`Teléfono: ${phone}`);
     rows.push(`Modalidad: ${modeLabel}`);
+    if (isRes && resDay) rows.push(`*Reserva programada para:* ${resDay}${resTime ? ` a las ${resTime}` : ''}`);
     if (mode === 'delivery') {
       if (address) rows.push(`Dirección: ${address}`);
       if (sector) rows.push(`Sector: ${sector}`);
@@ -1068,8 +1200,11 @@
       return `<li><span class="confirm-lines__qty">${line.quantity}x</span><span class="confirm-lines__name">${escapeHtml(product.name)}${line.promo ? '<span class="promo-tag">PROMO</span>' : ''}${extra ? `<small>${extra}</small>` : ''}</span><span class="confirm-lines__price">${currencyUSD(lineUnitPrice(line) * line.quantity)}</span></li>`;
     }).join('');
     const total = cartProductTotal(), ves = getConvertedPrice(total - couponDiscount()), fee = cartFee(mode);
-    $('#confirmTotals').innerHTML = `<div><dt>Productos</dt><dd>${currencyUSD(total)}</dd></div>${coupon ? `<div><dt>Cupón ${escapeHtml(coupon.code)}</dt><dd>-${currencyUSD(couponDiscount())}</dd></div>` : ''}${ves === null ? '' : `<div><dt>Estimado en Bs.</dt><dd>${currencyVES(ves)}</dd></div>`}${mode === 'delivery' ? `<div><dt>Entrega</dt><dd>${fee === null ? 'Se confirma por WhatsApp' : currencyUSD(fee)}</dd></div>` : ''}`;
-    const rows = [['Nombre', data.get('customerName')], ['Teléfono', data.get('customerPhone')], ['Correo', data.get('customerEmail')], ['Modalidad', mode === 'delivery' ? 'Entrega a domicilio' : 'Retiro'], ...(mode === 'delivery' ? [['Dirección', data.get('address')], ['Sector', data.get('sector')], ['Referencia', data.get('reference')]] : []), ['Notas', data.get('orderNotes')]];
+    const isRes = getSelectedTiming() === 'reserve';
+    const resDay = String(data.get('reservationDay') || $('#reservationDaySelect')?.value || '').trim();
+    const resTime = String(data.get('reservationTime') || $('#reservationTimeSelect')?.value || '').trim();
+    $('#confirmTotals').innerHTML = `<div><dt>Productos (🍽️ ${escapeHtml(cartDinersSummary())})</dt><dd>${currencyUSD(total)}</dd></div>${coupon ? `<div><dt>Cupón ${escapeHtml(coupon.code)}</dt><dd>-${currencyUSD(couponDiscount())}</dd></div>` : ''}${ves === null ? '' : `<div><dt>Estimado en Bs.</dt><dd>${currencyVES(ves)}</dd></div>`}${mode === 'delivery' ? `<div><dt>Entrega</dt><dd>${fee === null ? 'Se confirma por WhatsApp' : currencyUSD(fee)}</dd></div>` : ''}`;
+    const rows = [['Nombre', data.get('customerName')], ['Teléfono', data.get('customerPhone')], ['Correo', data.get('customerEmail')], ['Modalidad', mode === 'delivery' ? 'Entrega a domicilio' : 'Retiro'], ...(isRes && resDay ? [['📅 Reserva', `${resDay}${resTime ? ` · ${resTime}` : ''}`]] : [['Cuándo', 'Para hoy mismo']]), ...(mode === 'delivery' ? [['Dirección', data.get('address')], ['Sector', data.get('sector')], ['Referencia', data.get('reference')]] : []), ['Notas', data.get('orderNotes')]];
     $('#confirmData').innerHTML = rows.filter(([, value]) => String(value || '').trim()).map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(String(value).trim())}</dd></div>`).join('');
     const pay = String(config.paymentInfo || '').trim();
     $('#confirmPay').hidden = !pay; $('#confirmPayText').textContent = pay;
@@ -1131,6 +1266,9 @@
           orderId: pendingOrder.orderId, name: formData.get('customerName'), phone: formData.get('customerPhone'),
           email: formData.get('customerEmail'), address: formData.get('address'), sector: formData.get('sector'),
           reference: formData.get('reference'), mode: formData.get('orderMode'), notes: formData.get('orderNotes'),
+          isReservation: getSelectedTiming() === 'reserve',
+          reservationDay: getSelectedTiming() === 'reserve' ? String(formData.get('reservationDay') || $('#reservationDaySelect')?.value || '') : '',
+          reservationTime: getSelectedTiming() === 'reserve' ? String(formData.get('reservationTime') || $('#reservationTimeSelect')?.value || '') : '',
           marketingConsent: formData.get('marketingConsent') === 'yes', marketingChannel: 'whatsapp',
           items: orderItems,
           productsTotal: cartProductTotal(), discount: couponDiscount(), couponCode: coupon?.code || '',
@@ -1537,14 +1675,15 @@
     $('#closeCart').addEventListener('click', closeCart);
     $('#cartBackdrop').addEventListener('click', closeCart);
     $('#exploreFromCart').addEventListener('click', () => { closeCart(); $('#menu').scrollIntoView({ behavior:reducedMotion?'auto':'smooth' }); });
+    $('#keepShoppingBtn')?.addEventListener('click', () => { closeCart(); $('#menu').scrollIntoView({ behavior:reducedMotion?'auto':'smooth' }); });
     $('#startCheckout').addEventListener('click', () => {
-      if (!isOrderDay()) { showToast(orderScheduleMessage(), false); return; }
+      if (config.ordersPaused) { showToast(orderScheduleMessage(), false); return; }
       if (!cart.length) return;
       if (cart.some(line => line.needsReview || !productAvailability(productFromCatalog(line.slug) || {}).canOrder)) {
         showToast('Edita los productos marcados y verifica su disponibilidad.', false); return;
       }
       setDrawerStep('checkout');
-      renderModes(); prefillCustomer(); renderCheckoutSummary(); $('#checkoutError').hidden = true;
+      renderModes(); updateTimingFields(); prefillCustomer(); renderCheckoutSummary(); $('#checkoutError').hidden = true;
       $('#checkoutView').scrollTop = 0;
       $('[name="customerName"]', $('#checkoutForm')).focus({ preventScroll:true });
     });
@@ -1561,6 +1700,10 @@
     $('#checkoutForm').addEventListener('submit', handleCheckoutSubmit);
     $('#checkoutForm').addEventListener('change', event => {
       if (event.target.name === 'orderMode') { updateDeliveryFields(); renderCheckoutSummary(); }
+      if (event.target.name === 'orderTiming' || event.target.name === 'reservationDay' || event.target.name === 'reservationTime') {
+        if (event.target.name === 'orderTiming') updateTimingFields();
+        renderCheckoutSummary();
+      }
     });
     $('#menuSearch').addEventListener('input', event => { activeSearch = event.target.value.trim(); renderProducts(); });
     $('#menuSearchClear')?.addEventListener('click', () => { activeSearch = ''; const input = $('#menuSearch'); if (input) { input.value = ''; input.focus(); } renderProducts(); });

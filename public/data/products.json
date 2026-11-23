@@ -14,7 +14,8 @@
     "featured": true,
     "brand": "cochi",
     "sort_order": 1,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "costilla-cuarto-sola",
@@ -31,7 +32,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 2,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "costilla-medio-kilo-sola",
@@ -48,7 +50,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 3,
-    "options": []
+    "options": [],
+    "serves": "2 personas"
   },
   {
     "id": "costilla-kilo-sola",
@@ -65,7 +68,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 4,
-    "options": []
+    "options": [],
+    "serves": "3–4 personas"
   },
   {
     "id": "shawarma-pollo",
@@ -82,7 +86,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 5,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "shawarma-pollo-crispy",
@@ -99,7 +104,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 6,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "shawarma-carne",
@@ -116,7 +122,8 @@
     "featured": true,
     "brand": "cochi",
     "sort_order": 7,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "shawarma-mixto",
@@ -133,7 +140,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 8,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "shawarma-cesar",
@@ -150,7 +158,8 @@
     "featured": true,
     "brand": "cochi",
     "sort_order": 9,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "bandeja-3-carnes",
@@ -188,7 +197,8 @@
           }
         ]
       }
-    ]
+    ],
+    "serves": "2–3 personas"
   },
   {
     "id": "bandeja-costilla-lomito",
@@ -205,7 +215,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 11,
-    "options": []
+    "options": [],
+    "serves": "2 personas"
   },
   {
     "id": "bandeja-costilla-pollo",
@@ -243,7 +254,8 @@
           }
         ]
       }
-    ]
+    ],
+    "serves": "2 personas"
   },
   {
     "id": "arroz-classic-box",
@@ -260,7 +272,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 13,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "arroz-mega-box",
@@ -277,7 +290,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 14,
-    "options": []
+    "options": [],
+    "serves": "2 personas"
   },
   {
     "id": "arroz-especial-alitas",
@@ -315,7 +329,8 @@
           }
         ]
       }
-    ]
+    ],
+    "serves": "1–2 personas"
   },
   {
     "id": "arroz-especial-costillas",
@@ -353,7 +368,8 @@
           }
         ]
       }
-    ]
+    ],
+    "serves": "1–2 personas"
   },
   {
     "id": "churrasco",
@@ -370,7 +386,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 17,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "racion-tenders",
@@ -387,7 +404,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 18,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "racion-alitas",
@@ -435,7 +453,8 @@
           }
         ]
       }
-    ]
+    ],
+    "serves": "1 persona"
   },
   {
     "id": "pollo-medio",
@@ -454,7 +473,8 @@
     "featured": true,
     "brand": "cochi",
     "sort_order": 20,
-    "options": []
+    "options": [],
+    "serves": "2 personas"
   },
   {
     "id": "pollo-entero",
@@ -473,7 +493,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 21,
-    "options": []
+    "options": [],
+    "serves": "3–4 personas"
   },
   {
     "id": "ensalada-cesar",
@@ -490,7 +511,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 22,
-    "options": []
+    "options": [],
+    "serves": "1–2 personas"
   },
   {
     "id": "ensalada-cesar-pollo",
@@ -507,7 +529,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 23,
-    "options": []
+    "options": [],
+    "serves": "1–2 personas"
   },
   {
     "id": "papas-pequenas",
@@ -524,7 +547,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 24,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "papas-grandes",
@@ -541,7 +565,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 25,
-    "options": []
+    "options": [],
+    "serves": "2 personas"
   },
   {
     "id": "refresco-litro",
@@ -558,7 +583,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 26,
-    "options": []
+    "options": [],
+    "serves": "2–3 personas"
   },
   {
     "id": "refresco-dos-litros",
@@ -575,7 +601,8 @@
     "featured": false,
     "brand": "cochi",
     "sort_order": 27,
-    "options": []
+    "options": [],
+    "serves": "4–5 personas"
   },
   {
     "id": "marquesa-chocolate",
@@ -592,7 +619,8 @@
     "featured": true,
     "brand": "dulce",
     "sort_order": 28,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "brownies-proximamente",
@@ -609,7 +637,8 @@
     "featured": true,
     "brand": "dulce",
     "sort_order": 29,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   },
   {
     "id": "sorpresa-dulce-proximamente",
@@ -626,6 +655,7 @@
     "featured": false,
     "brand": "dulce",
     "sort_order": 30,
-    "options": []
+    "options": [],
+    "serves": "1 persona"
   }
 ]

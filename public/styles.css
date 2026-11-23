@@ -672,6 +672,40 @@ html[data-cochi-theme]:not([data-cochi-theme="original"]) .site-header::after{ba
 @keyframes winkCheekDraw{0%,14%{stroke-dashoffset:40;opacity:0}18%{opacity:1}27%,76%{stroke-dashoffset:0;opacity:1}87%,100%{stroke-dashoffset:40;opacity:0}}
 @keyframes sparkPing{0%{transform:scale(0) rotate(-110deg);opacity:0}34%{transform:scale(1.25) rotate(12deg);opacity:1}70%{transform:scale(.88) rotate(32deg);opacity:1}100%{transform:scale(0) rotate(120deg);opacity:0}}
 
+/* ---- Porciones / Comensales por plato, Reservas entre semana y Carrito mejorado ---- */
+.product-card__pill--serves{background:rgba(33,30,26,.09);color:var(--ink);font-weight:800}
+.dulce-product__text>span i{font-style:normal;font-weight:800;color:var(--dulce-chocolate);opacity:.9}
+.dialog-meta-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:4px 0 14px}
+.dialog-meta-row .share-link{margin:0}
+.dialog-serves{display:inline-flex;align-items:center;gap:5px;min-height:38px;padding:0 13px;border-radius:999px;background:var(--cochi-cream);color:var(--ink);font-size:12px;font-weight:800}
+
+.live-status.is-reserve i{background:#d97706;animation:livePulse 2.4s ease-out infinite}
+.order-schedule-note{padding:11px 13px;border-radius:14px;background:rgba(217,119,6,.12);border:1px solid rgba(217,119,6,.32);color:var(--ink);font-weight:600}
+.order-schedule-note.is-reserve{background:rgba(31,102,68,.11);border-color:rgba(31,102,68,.28);color:var(--ink)}
+
+/* Carrito más atractivo: tarjetas flotantes, barra de comensales y botón seguir pidiendo */
+.cart-diners-bar{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 10px;margin:8px 0 12px;padding:10px 14px;border-radius:14px;background:var(--cochi-cream);color:var(--ink);font-size:12.5px;font-weight:700;text-align:center}
+.cart-diners-bar[hidden],.keep-shopping-btn[hidden],.reservation-box[hidden]{display:none!important}
+.cart-diners-bar__sep{opacity:.45}
+.cart-lines{display:grid;gap:10px;padding:4px 0 10px}
+.cart-line{grid-template-columns:58px 1fr auto;align-items:center;gap:12px;padding:13px 14px;border:1px solid var(--line);border-radius:18px;background:var(--white);box-shadow:0 8px 20px -12px rgba(33,30,26,.14);transition:transform .18s,border-color .18s}
+.cart-line:hover{border-color:rgba(235,20,12,.35)}
+.cart-line__thumb{width:58px;height:58px;border-radius:14px;margin-top:0}
+.cart-line__name{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:14px}
+.cart-line__serves{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:999px;background:var(--paper);color:var(--ink-soft);font-size:10.5px;font-weight:800}
+.cart-line__total{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-top:0}
+.cart-line__total strong{font-size:15px;font-weight:900;letter-spacing:-.03em}
+.cart-line__total small{font-size:11px;font-weight:700;color:var(--ink-soft);white-space:nowrap}
+.keep-shopping-btn{width:100%;min-height:42px;margin:2px 0 8px;padding:0 14px;border:1.5px dashed var(--line);border-radius:14px;background:transparent;color:var(--ink);font:inherit;font-size:12.5px;font-weight:800;cursor:pointer;transition:border-color .2s,color .2s,background .2s}
+.keep-shopping-btn:hover{border-color:var(--cochi-red);color:var(--cochi-red);background:rgba(235,20,12,.04)}
+
+/* Caja de reservas entre semana / programadas en Checkout */
+.mode-option.is-disabled{opacity:.48;pointer-events:none}
+.reservation-box{display:grid;gap:11px;padding:14px;border:1.5px solid rgba(235,20,12,.32);border-radius:16px;background:rgba(235,20,12,.05);animation:upsellIn .35s cubic-bezier(.2,1.4,.4,1) both}
+.reservation-box__lead{margin:0;font-size:12.5px;line-height:1.5;font-weight:700;color:var(--ink)}
+.reservation-box__grid{display:grid;grid-template-columns:1.25fr .95fr;gap:10px}
+@media (max-width:480px){.reservation-box__grid{grid-template-columns:1fr}}
+
 /* Movimiento reducido: sin pulsos ni rebotes */
 @media (prefers-reduced-motion:reduce){.live-status.is-open i,.card-stepper,.repeat-card,.view-enter,.option-group.is-invalid{animation:none}.category-chip.is-active,.qf-chip.is-active{transform:none}}
 .motion-off .live-status.is-open i,.motion-off .card-stepper,.motion-off .repeat-card,.motion-off .view-enter,.motion-off .option-group.is-invalid{animation:none}
