@@ -66,6 +66,22 @@
       "costilla-medio-kilo-sola"
     ]
   },
+  "qrLinks": {
+    "badge": "🔥 DARK KITCHEN · SABOR CON ACTITUD",
+    "title": "EL ANTOJO TIENE NOMBRE",
+    "tagline": "Bienvenido a Cochi. Toca una opción para explorar nuestro menú interactivo, escribirnos por WhatsApp o seguirnos en Instagram.",
+    "menuLabel": "Ver Menú Digital y Pedir",
+    "menuSub": "Shawarmas, costillas BBQ, bandejas y Cochi Dulce",
+    "menuUrl": "/",
+    "whatsappLabel": "Contacto Directo · WhatsApp",
+    "whatsappSub": "Escríbenos para atención, pedidos o reservas",
+    "whatsappNumber": "",
+    "whatsappMessage": "¡Hola, Cochi! Escaneé su código QR y quiero hacer una consulta.",
+    "instagramLabel": "Síguenos en Instagram",
+    "instagramSub": "Fotos, promos del día y novedades de Cochi",
+    "instagramUrl": "https://www.instagram.com/cochi",
+    "cardNote": "Trabajamos de viernes a domingo · Reservas activas entre semana"
+  },
   "theme": {
     "preset": "black-friday",
     "logoHeader": "",

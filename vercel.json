@@ -28,6 +28,19 @@
       ]
     },
     {
+      "source": "/qr(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
       "source": "/data/settings.json",
       "headers": [
         {
@@ -91,6 +104,10 @@
     {
       "source": "/admin",
       "destination": "/admin/index.html"
+    },
+    {
+      "source": "/qr",
+      "destination": "/qr/index.html"
     },
     {
       "source": "/api/:path*",

@@ -3,7 +3,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // Ordenadas por uso diario: lo que el equipo toca cada día va primero.
-  const TABS = [['inicio', 'Inicio'], ['comandas', 'Comandas'], ['productos', 'Productos'], ['tasa', 'Tasa y datos'], ['horario', 'Horario'], ['ofertas', 'Ofertas y avisos'], ['cupones', 'Cupones'], ['flyers', 'Flyers'], ['clientes', 'Clientes'], ['estadisticas', 'Estadísticas'], ['comentarios', 'Comentarios'], ['temas', 'Temas']];
+  const TABS = [['inicio', 'Inicio'], ['comandas', 'Comandas'], ['productos', 'Productos'], ['tasa', 'Tasa y datos'], ['horario', 'Horario'], ['ofertas', 'Ofertas y avisos'], ['qr', 'QR y enlaces'], ['cupones', 'Cupones'], ['flyers', 'Flyers'], ['clientes', 'Clientes'], ['estadisticas', 'Estadísticas'], ['comentarios', 'Comentarios'], ['temas', 'Temas']];
   /* ---------- Estados de la comanda ---------- */
   const ACTIVE_STATUSES = ['confirmed', 'preparing', 'ready', 'delivered'];
   const hasTotal = o => o.finalTotalUSD !== null && o.finalTotalUSD !== undefined;
@@ -319,8 +319,10 @@
     clientes: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 19a6 6 0 0 1 12 0m2-11a3 3 0 0 1 0 6m4 5a5 5 0 0 0-4-4.9"/></svg>',
     estadisticas: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m6 10V4m6 16v-7m5 7H3"/></svg>',
     comentarios: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.2-4.2A8 8 0 1 1 21 12Z"/></svg>',
+    qr: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zm4 0h3v7h-7v-3"/></svg>',
     temas: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 2 2 0 0 0 2-2v-.5a1.5 1.5 0 0 1 1.5-1.5H17a4 4 0 0 0 4-4c0-5-4-10-9-10Z"/><circle cx="8.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="15.5" cy="10.5" r="1"/></svg>'
   };
+  let qrCustomUrl = 'https://cochi.vercel.app/qr';
   function renderPosCategoryCards() {
     const cats = categories();
     const allInStock = data.products.filter(p => p.is_visible !== false && !p.is_coming_soon && p.available !== false).length;
@@ -344,6 +346,100 @@
 
   /* ---------- Pestañas ---------- */
   const VIEWS = {
+    qr() {
+      const qr = data.settings.qrLinks ||= {
+        badge: '🔥 DARK KITCHEN · SABOR CON ACTITUD',
+        title: 'EL ANTOJO TIENE NOMBRE',
+        tagline: 'Bienvenido a Cochi. Toca una opción para explorar nuestro menú interactivo, escribirnos por WhatsApp o seguirnos en Instagram.',
+        menuLabel: 'Ver Menú Digital y Pedir',
+        menuSub: 'Shawarmas, costillas BBQ, bandejas y Cochi Dulce',
+        menuUrl: '/',
+        whatsappLabel: 'Contacto Directo · WhatsApp',
+        whatsappSub: 'Escríbenos para atención, pedidos o reservas',
+        whatsappNumber: '',
+        whatsappMessage: '¡Hola, Cochi! Escaneé su código QR y quiero hacer una consulta.',
+        instagramLabel: 'Síguenos en Instagram',
+        instagramSub: 'Fotos, promos del día y novedades de Cochi',
+        instagramUrl: 'https://www.instagram.com/cochi',
+        cardNote: 'Trabajamos de viernes a domingo · Reservas activas entre semana'
+      };
+      const targetUrl = String(qrCustomUrl || 'https://cochi.vercel.app/qr').trim() || 'https://cochi.vercel.app/qr';
+      let svgHtml = '';
+      try {
+        svgHtml = window.CochiQR ? window.CochiQR.toSvg(targetUrl, { fg: '#181614', bg: '#ffffff', margin: 3 }) : '';
+      } catch (e) {
+        svgHtml = `<p class="muted">${esc(e.message)}</p>`;
+      }
+      const effWa = qr.whatsappNumber || data.settings.whatsappNumber || '584242246392';
+      return `<section class="card card--qr-hub">
+        <div class="section-head">
+          <div>
+            <h2>📱 Agregador de enlaces y Código QR (/qr)</h2>
+            <p class="card__intro">Apartado móvil oculto estilo <strong>Linktree</strong> con el diseño oficial de Cochi. Solo entran quienes escaneen tu código QR o abran el enlace directo <code>/qr</code>.</p>
+          </div>
+          <a class="btn btn--red" href="/qr" target="_blank" rel="noopener">🔗 Abrir vista en vivo (/qr)</a>
+        </div>
+        <div class="qr-admin-grid">
+          <div class="qr-admin-preview">
+            <div class="qr-admin-box" id="adminQrSvgBox">${svgHtml}</div>
+            <strong>COCHI · ESCANÉAME</strong>
+            <small>${esc(targetUrl)}</small>
+          </div>
+          <div class="qr-admin-controls">
+            <label class="field">Enlace que abre el código QR al escanearse
+              <input type="url" id="qrCustomUrlInput" value="${esc(targetUrl)}" maxlength="95" placeholder="https://cochi.vercel.app/qr">
+              <small>Por defecto apunta a <strong>https://cochi.vercel.app/qr</strong>. Puedes cambiarlo si usas otro dominio.</small>
+            </label>
+            <div class="export-btns">
+              <button type="button" class="btn btn--red" data-act="downloadQrPng">📥 Descargar QR en PNG (Alta resolución)</button>
+              <button type="button" class="btn btn--ready" data-act="printQrCard">🖨️ Tarjeta de presentación QR (PDF)</button>
+              <button type="button" class="btn btn--small" data-act="copyQrLink">📋 Copiar enlace /qr</button>
+              <button type="button" class="btn btn--small" data-act="setVercelQrUrl">Usar cochi.vercel.app/qr</button>
+            </div>
+            <p class="preview">Este código QR es permanente: puedes cambiar los números de WhatsApp, el Instagram o los títulos aquí abajo cuantas veces quieras sin tener que volver a imprimir el QR.</p>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>1. Opción del Menú Digital / Página Web</h2>
+        <p class="card__intro">Primer botón destacado en rojo fuego para llevar al cliente directo al menú interactivo de Cochi.</p>
+        <div class="row2">
+          ${field('Título del botón', 'settings.qrLinks.menuLabel', qr.menuLabel, 'maxlength="60" placeholder="Ver Menú Digital y Pedir"')}
+          ${field('Subtítulo descriptivo', 'settings.qrLinks.menuSub', qr.menuSub, 'maxlength="100" placeholder="Shawarmas, costillas BBQ, bandejas y Cochi Dulce"')}
+        </div>
+        ${field('Dirección del menú (URL)', 'settings.qrLinks.menuUrl', qr.menuUrl || '/', 'maxlength="200" placeholder="/"', 'Deja "/" para abrir el menú interactivo en este mismo dominio (cochi.vercel.app) o escribe una URL https://...')}
+      </section>
+      <section class="card">
+        <h2>2. Opción de Contacto Directo (WhatsApp)</h2>
+        <p class="card__intro">Segundo botón para que el cliente abra una conversación de WhatsApp con un solo toque.</p>
+        <div class="row2">
+          ${field('Título del botón', 'settings.qrLinks.whatsappLabel', qr.whatsappLabel, 'maxlength="60" placeholder="Contacto Directo · WhatsApp"')}
+          ${field('Subtítulo descriptivo', 'settings.qrLinks.whatsappSub', qr.whatsappSub, 'maxlength="100" placeholder="Escríbenos para atención, pedidos o reservas"')}
+        </div>
+        <div class="row2">
+          ${field('Número de WhatsApp (opcional)', 'settings.qrLinks.whatsappNumber', qr.whatsappNumber || '', 'inputmode="numeric" maxlength="15" placeholder="' + esc(data.settings.whatsappNumber) + '"', `Si lo dejas vacío, usa el WhatsApp principal de Cochi (${esc(effWa)}).`)}
+          ${field('Mensaje automático al abrir el chat', 'settings.qrLinks.whatsappMessage', qr.whatsappMessage || '', 'maxlength="220"')}
+        </div>
+      </section>
+      <section class="card">
+        <h2>3. Opción de Instagram Oficial</h2>
+        <p class="card__intro">Tercer botón con enlace directo al perfil de Instagram de Cochi.</p>
+        <div class="row2">
+          ${field('Título del botón', 'settings.qrLinks.instagramLabel', qr.instagramLabel, 'maxlength="60" placeholder="Síguenos en Instagram"')}
+          ${field('Subtítulo descriptivo', 'settings.qrLinks.instagramSub', qr.instagramSub, 'maxlength="100" placeholder="Fotos, promos del día y novedades de Cochi"')}
+        </div>
+        ${field('Usuario o enlace directo de Instagram', 'settings.qrLinks.instagramUrl', qr.instagramUrl || 'https://www.instagram.com/cochi', 'maxlength="200" placeholder="https://www.instagram.com/tu_usuario o @tu_usuario"', 'Puedes pegar el link completo https://www.instagram.com/... o escribir @usuario.')}
+      </section>
+      <section class="card">
+        <h2>Encabezado y textos de la tarjeta (/qr)</h2>
+        <div class="row2">
+          ${field('Etiqueta superior', 'settings.qrLinks.badge', qr.badge, 'maxlength="50"')}
+          ${field('Título principal', 'settings.qrLinks.title', qr.title, 'maxlength="80"')}
+        </div>
+        ${field('Mensaje de bienvenida', 'settings.qrLinks.tagline', qr.tagline, 'maxlength="180"')}
+        ${field('Nota al pie de la tarjeta', 'settings.qrLinks.cardNote', qr.cardNote, 'maxlength="140"')}
+      </section>`;
+    },
     temas() {
       const theme = data.settings.theme;
       theme.customColors ||= {};
@@ -1229,7 +1325,71 @@
     selectAllCustomers() { customers.filter(c => c.marketingConsent && c.marketingChannel !== 'email' && (!customerQuery.trim() || `${c.name} ${c.phone} ${c.email || ''}`.toLowerCase().includes(customerQuery.trim().toLowerCase()))).forEach(c => selectedCustomerIds.add(String(c.id))); campaignLinksReady = false; render(); },
     clearCustomerSelection() { selectedCustomerIds.clear(); campaignLinksReady = false; render(); },
     async prepareCampaign() { if (!campaignText.trim()) throw new Error('Escribe el mensaje de la campaña.'); customers = (await api('customers')).customers || []; const authorized = new Set(customers.filter(c => c.marketingConsent && c.marketingChannel !== 'email').map(c => String(c.id))); selectedCustomerIds = new Set([...selectedCustomerIds].filter(id => authorized.has(id))); if (!selectedCustomerIds.size) throw new Error('No hay clientes seleccionados con autorización vigente para WhatsApp.'); campaignLinksReady = true; render(); },
-    async revokeConsent(el) { const id = el.dataset.customerId; await api(`customers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ marketingConsent: false }) }); customers = customers.map(c => String(c.id) === id ? { ...c, marketingConsent: false, marketingConsentAt: null } : c); selectedCustomerIds.delete(id); campaignLinksReady = false; render(); toast('Autorización retirada. El cliente ya no aparece como destinatario.'); }
+    async revokeConsent(el) { const id = el.dataset.customerId; await api(`customers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ marketingConsent: false }) }); customers = customers.map(c => String(c.id) === id ? { ...c, marketingConsent: false, marketingConsentAt: null } : c); selectedCustomerIds.delete(id); campaignLinksReady = false; render(); toast('Autorización retirada. El cliente ya no aparece como destinatario.'); },
+    setVercelQrUrl() { qrCustomUrl = 'https://cochi.vercel.app/qr'; render(); toast('URL del QR actualizada a https://cochi.vercel.app/qr'); },
+    async copyQrLink() {
+      const targetUrl = String(qrCustomUrl || 'https://cochi.vercel.app/qr').trim() || 'https://cochi.vercel.app/qr';
+      try { await navigator.clipboard.writeText(targetUrl); toast(`Enlace copiado: ${targetUrl}`); }
+      catch { toast(targetUrl); }
+    },
+    downloadQrPng() {
+      const targetUrl = String(qrCustomUrl || 'https://cochi.vercel.app/qr').trim() || 'https://cochi.vercel.app/qr';
+      if (!window.CochiQR) { toast('Generador QR no disponible.', true); return; }
+      const { size, grid } = window.CochiQR.encodeMatrix(targetUrl);
+      const margin = 4, total = size + margin * 2, pxSize = 1024, cell = pxSize / total;
+      const canvas = document.createElement('canvas'); canvas.width = pxSize; canvas.height = pxSize;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, pxSize, pxSize);
+      ctx.fillStyle = '#181614';
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (grid[r][c]) ctx.fillRect(Math.floor((c + margin) * cell), Math.floor((r + margin) * cell), Math.ceil(cell), Math.ceil(cell));
+        }
+      }
+      canvas.toBlob(blob => {
+        if (!blob) return;
+        const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `cochi-qr-${today()}.png`;
+        document.body.appendChild(link); link.click();
+        setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 500);
+        toast('Código QR descargado en PNG de alta resolución (1024×1024 px).');
+      }, 'image/png');
+    },
+    printQrCard() {
+      const targetUrl = String(qrCustomUrl || 'https://cochi.vercel.app/qr').trim() || 'https://cochi.vercel.app/qr';
+      if (!window.CochiQR) { toast('Generador QR no disponible.', true); return; }
+      const svg = window.CochiQR.toSvg(targetUrl, { fg: '#181614', bg: '#ffffff', margin: 3 });
+      const qr = data.settings.qrLinks || {};
+      const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Tarjeta QR · Cochi Dark Kitchen</title><style>
+        @page{size:A4 portrait;margin:14mm}*{box-sizing:border-box}body{margin:0;font-family:'Montserrat',Arial,sans-serif;background:#f4f4f6;color:#181614;display:grid;place-items:center;min-height:100vh;padding:20px}
+        .toolbar{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:flex;gap:14px;align-items:center;background:#181614;color:#fff;padding:10px 18px;border-radius:99px;box-shadow:0 12px 30px rgba(0,0,0,.25)}
+        .toolbar button{background:#eb140c;color:#fff;border:0;padding:8px 16px;border-radius:99px;font-weight:800;cursor:pointer}
+        .card{width:340px;padding:32px 26px;border-radius:30px;background:#0a0a0a;color:#faf6ee;text-align:center;border:3px solid #eb140c;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+        .badge{display:inline-block;padding:6px 13px;border-radius:99px;background:#eb140c;color:#fff;font-size:10px;font-weight:900;letter-spacing:.14em;margin-bottom:14px}
+        h1{margin:0 0 8px;font-size:28px;font-weight:900;letter-spacing:-.05em;line-height:1}
+        h1 em{font-style:normal;color:#eb140c}
+        p{margin:0 0 18px;font-size:12.5px;color:#c9c1b1;line-height:1.5}
+        .qr{width:220px;height:220px;margin:0 auto 16px;padding:12px;border-radius:22px;background:#fff}
+        .qr svg{width:100%;height:100%;display:block}
+        .steps{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+        .pill{padding:5px 10px;border-radius:99px;background:#1a1918;border:1px solid rgba(255,255,255,.15);font-size:10.5px;font-weight:800;color:#f3c65f}
+        .url{font-size:12px;font-weight:900;color:#eb140c;letter-spacing:.03em}
+        @media print{body{background:#fff}.toolbar{display:none}.card{box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+      </style></head><body>
+        <div class="toolbar"><span>🪪 Tarjeta QR de Cochi lista para imprimir o guardar en PDF</span><button type="button" onclick="window.print()">🖨️ Imprimir / Guardar PDF</button></div>
+        <article class="card">
+          <span class="badge">${esc(qr.badge || 'COCHI · DARK KITCHEN')}</span>
+          <h1>EL ANTOJO TIENE <em>NOMBRE.</em></h1>
+          <p>Escanea el código QR con tu celular para ver nuestro Menú Digital, escribirnos por WhatsApp o seguirnos en Instagram.</p>
+          <div class="qr">${svg}</div>
+          <div class="steps"><span class="pill">🍔 Menú Digital</span><span class="pill">💬 WhatsApp</span><span class="pill">📸 Instagram</span></div>
+          <div class="url">${esc(targetUrl.replace(/^https?:\/\//, ''))}</div>
+        </article>
+        <script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script>
+      </body></html>`;
+      const win = window.open('', '_blank', 'width=720,height=820');
+      if (!win) { toast('Permite las ventanas emergentes para abrir la tarjeta QR.', true); return; }
+      win.document.open(); win.document.write(html); win.document.close();
+    }
   };
   const AFTER = {
     bs() { document.querySelectorAll('[data-bs]').forEach(n => { n.textContent = `Bs. ${bs(data.products[n.dataset.bs].price_usd)}`; }); const p = $('#ratePreview'); const s = data.products.find(x => x.slug === 'shawarma-cesar') || data.products[0]; if (p && s) p.textContent = `${s.name}: $${money(s.price_usd)} = Bs. ${bs(s.price_usd)}`; },
@@ -1263,6 +1423,15 @@
     if (event.target.id === 'stockSearch') { stockQuery = event.target.value; const pos = event.target.selectionStart; render(); const input = $('#stockSearch'); input?.focus(); input?.setSelectionRange(pos, pos); return; }
     if (event.target.id === 'orderSearch') { orderQuery = event.target.value; const pos = event.target.selectionStart; render(); const input = $('#orderSearch'); input.focus(); input.setSelectionRange(pos, pos); return; }
     if (event.target.id === 'customerSearch') { customerQuery = event.target.value; const pos = event.target.selectionStart; render(); const input = $('#customerSearch'); input.focus(); input.setSelectionRange(pos, pos); return; }
+    if (event.target.id === 'qrCustomUrlInput') {
+      qrCustomUrl = event.target.value;
+      const box = $('#adminQrSvgBox');
+      if (box && window.CochiQR) {
+        try { box.innerHTML = window.CochiQR.toSvg(qrCustomUrl.trim() || 'https://cochi.vercel.app/qr', { fg: '#181614', bg: '#ffffff', margin: 3 }); }
+        catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+      }
+      return;
+    }
     if (event.target.id === 'campaignText') { campaignText = event.target.value; campaignLinksReady = false; return; }
     const picker = event.target.closest('[data-theme-color-picker]');
     if (picker) {
