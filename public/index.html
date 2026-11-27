@@ -70,6 +70,7 @@
       <span class="brand-lockup__sub">DARK KITCHEN</span>
     </a>
     <nav class="desktop-nav" aria-label="Navegación principal">
+      <a href="#descuento-hoy" class="nav-daily-deal" data-daily-discount-nav>🔥 Descuento de hoy</a>
       <a href="#menu">Menú</a>
       <a href="#favoritos">Favoritos</a><a href="#flyers" data-flyers-nav hidden>Lo nuevo</a>
       <a href="#cochi-dulce" class="nav-dulce"><span class="nav-dulce__spark" aria-hidden="true"><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></span> Cochi Dulce</a>
@@ -84,7 +85,7 @@
       <button class="mobile-menu-toggle" type="button" id="mobileMenuToggle" aria-label="Abrir navegación" aria-expanded="false" aria-controls="mobileNav"><span></span><span></span></button>
     </div>
     <nav class="mobile-nav" id="mobileNav" aria-label="Navegación móvil" hidden>
-      <a href="#menu">Menú completo</a><a href="#favoritos">Favoritos</a><a href="#flyers" data-flyers-nav hidden>Lo nuevo</a><a href="#cochi-dulce">Cochi Dulce</a><a href="#historia">La actitud Cochi</a>
+      <a href="#descuento-hoy" data-daily-discount-nav>🔥 Descuento por el día de hoy</a><a href="#menu">Menú completo</a><a href="#favoritos">Favoritos</a><a href="#flyers" data-flyers-nav hidden>Lo nuevo</a><a href="#cochi-dulce">Cochi Dulce</a><a href="#historia">La actitud Cochi</a>
       <button type="button" data-open-cart>Ver mi pedido <span data-cart-count>0</span></button>
     </nav>
   </header>
@@ -117,6 +118,26 @@
 
     <section class="ticker" aria-hidden="true"><div class="ticker__track"><div class="ticker__set"><span>GRANDE EL ANTOJO</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL SABOR</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE COCHI</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL ANTOJO</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL SABOR</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE COCHI</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL ANTOJO</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL SABOR</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE COCHI</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b></div><div class="ticker__set"><span>GRANDE EL ANTOJO</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL SABOR</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE COCHI</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL ANTOJO</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL SABOR</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE COCHI</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL ANTOJO</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE EL SABOR</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b><span>GRANDE COCHI</span><b><svg class="ico spark" aria-hidden="true"><use href="#i-spark"/></svg></b></div></div></section>
 
+    <section class="daily-discount section-wrap" id="descuento-hoy" aria-labelledby="dailyDiscountTitle">
+      <div class="daily-discount__box">
+        <div class="daily-discount__head">
+          <div class="daily-discount__title-wrap">
+            <div class="daily-discount__top-tags">
+              <span class="daily-discount__badge" id="dailyDiscountBadge">🔥 DESCUENTO POR EL DÍA DE HOY · % BF</span>
+              <span class="daily-discount__timer" id="dailyDiscountCountdown">⏳ Solo por el día de hoy</span>
+            </div>
+            <h2 id="dailyDiscountTitle">Descuento por el <em>día de hoy.</em></h2>
+            <p class="daily-discount__sub" id="dailyDiscountSubtitle">Aprovecha hoy precios especiales por tiempo limitado en nuestros platos seleccionados. El descuento se aplica directo a tu pedido.</p>
+          </div>
+          <div class="daily-discount__seal" aria-hidden="true">
+            <img data-cochi-isotipo data-default-src="/assets/brand/cochi-isotipo-black-friday.png" src="/assets/brand/cochi-isotipo-black-friday.png" alt="" width="78" height="78">
+            <span>OFERTA<br>DE HOY</span>
+          </div>
+        </div>
+        <div class="daily-discount__grid" id="dailyDiscountGrid" aria-live="polite"></div>
+      </div>
+    </section>
+
     <section class="featured section-wrap section-pad" id="favoritos" aria-labelledby="featured-title">
       <div class="section-heading reveal">
         <div><p class="eyebrow"><span class="eyebrow__line"></span> LA PRIMERA MORDIDA</p><h2 id="featured-title">Los que <em>se antojan.</em></h2></div>
@@ -145,6 +166,7 @@
         <div class="menu-search-row">
           <label class="menu-search menu-search--top"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m16 16 4.5 4.5"/></svg><span class="sr-only">Buscar en el menú</span><input id="menuSearch" type="search" placeholder="Busca tu antojo: shawarma, costillas, papas, marquesa..." autocomplete="off"><button type="button" class="menu-search__clear" id="menuSearchClear" aria-label="Limpiar búsqueda" hidden>×</button></label>
           <div class="quick-filters" id="quickFilters" role="group" aria-label="Filtros rápidos del menú">
+            <button type="button" class="qf-chip qf-chip--deal" data-qf="descuento-hoy" aria-pressed="false">🏷️ Descuento de hoy</button>
             <button type="button" class="qf-chip" data-qf="favoritos" aria-pressed="false">🔥 Favoritos</button>
             <button type="button" class="qf-chip" data-qf="individual" aria-pressed="false">👤 1 persona</button>
             <button type="button" class="qf-chip" data-qf="compartir" aria-pressed="false">👥 2+ personas</button>

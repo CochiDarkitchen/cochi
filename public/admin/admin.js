@@ -78,9 +78,63 @@
     setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 500);
   }
   const csvNumber = n => (Number(n) || 0).toFixed(2).replace('.', ',');
+  let customerExportFilter = 'all';
+  // Une la base de clientes con todos los pedidos históricos para que no falte ningún teléfono ni persona que haya pedido.
+  function allDatabaseCustomers() {
+    const byPhone = new Map();
+    const norm = p => String(p || '').replace(/\D/g, '').slice(-10);
+    (Array.isArray(customers) ? customers : []).forEach(c => {
+      const key = norm(c.phone) || String(c.id || Math.random());
+      byPhone.set(key, {
+        ...c,
+        orders: Array.isArray(c.orders) ? [...c.orders] : []
+      });
+    });
+    (Array.isArray(orders) ? orders : []).forEach(o => {
+      if (!o || !o.phone) return;
+      const key = norm(o.phone);
+      if (!key) return;
+      let entry = byPhone.get(key);
+      if (!entry) {
+        entry = {
+          id: `ord-${key}`, name: o.name || 'Cliente', phone: o.phone, email: o.email || '',
+          address: o.address || '', sector: o.sector || '', reference: o.reference || '',
+          marketingConsent: Boolean(o.marketingConsent), marketingChannel: o.marketingChannel || 'whatsapp',
+          marketingConsentAt: o.marketingConsent ? o.createdAt : null, orders: []
+        };
+        byPhone.set(key, entry);
+      } else {
+        if (!entry.name && o.name) entry.name = o.name;
+        if (!entry.email && o.email) entry.email = o.email;
+        if (!entry.address && o.address) entry.address = o.address;
+        if (!entry.sector && o.sector) entry.sector = o.sector;
+        if (!entry.reference && o.reference) entry.reference = o.reference;
+      }
+      if (o.id && !entry.orders.some(x => String(x.id) === String(o.id))) {
+        entry.orders.push(o);
+      }
+    });
+    byPhone.forEach(entry => {
+      entry.orders.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    });
+    return [...byPhone.values()];
+  }
+  function filteredExportCustomers() {
+    const all = allDatabaseCustomers();
+    const q = customerQuery.trim().toLowerCase();
+    const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+    const lastAt = c => String((Array.isArray(c.orders) && c.orders[0]?.createdAt) || '');
+    const sorters = { recientes: (a, b) => lastAt(b).localeCompare(lastAt(a)), pedidos: (a, b) => (b.orders?.length || 0) - (a.orders?.length || 0), gasto: (a, b) => spent(b) - spent(a), nombre: (a, b) => String(a.name).localeCompare(String(b.name), 'es') };
+    return all.filter(c => {
+      if (customerExportFilter === 'whatsapp') return Boolean(c.marketingConsent && c.marketingChannel !== 'email');
+      if (customerExportFilter === 'frequent') return (c.orders || []).filter(o => !isCancelled(o)).length >= 2;
+      if (customerExportFilter === 'search' && q) return `${c.name} ${c.phone} ${c.email || ''} ${c.sector || ''}`.toLowerCase().includes(q);
+      return true;
+    }).sort(sorters[customerSort] || sorters.recientes);
+  }
   const THEME_PRESETS = [
     { id: 'original', name: 'Cochi original', note: 'Rojo intenso y crema', colors: ['#eb140c', '#e6e0bf', '#211e1a'], palette: { primary:'#eb140c',primaryDark:'#c90f09',cream:'#e6e0bf',background:'#f5f0dc',surface:'#fbf7e9',text:'#211e1a',mutedText:'#60594e',border:'#211e1a',dulcePink:'#f1d6df',dulcePinkLight:'#faeaf0',dulceChocolate:'#4b2928',green:'#1f6644',white:'#fffdf7',redInk:'#bd0d07',announcementBg:'#eb140c',announcementText:'#fffdf7',announcementDot:'#e6e0bf',headerStripeStart:'#eb140c',headerStripeEnd:'#eb140c',featureGradientStart:'#b80f09',featureGradientEnd:'#ed261c' } },
-    { id: 'black-friday', name: 'Black Friday', note: 'Negro, dorado y alto contraste', colors: ['#151515', '#e4b64e', '#f8f2e7'], palette: { primary:'#e0b34d',primaryDark:'#ba8c29',cream:'#e9c875',background:'#151515',surface:'#22211f',text:'#f8f2e7',mutedText:'#c9c1b1',border:'#f8f2e7',dulcePink:'#302b26',dulcePinkLight:'#f5ead6',dulceChocolate:'#e0b34d',green:'#80a98a',white:'#fffaf0',redInk:'#e9c875',announcementBg:'#080808',announcementText:'#f1cc72',announcementDot:'#f1cc72',headerStripeStart:'#e0b34d',headerStripeEnd:'#ba8c29',featureGradientStart:'#77551b',featureGradientEnd:'#d0a33e' } },
+    { id: 'black-friday', name: 'Black Friday (% BF)', note: 'Negro carbón, rojo fuego y dorado', colors: ['#0a0a0a', '#eb140c', '#f3c65f'], palette: { primary:'#eb140c',primaryDark:'#b80d07',cream:'#f3c65f',background:'#0a0a0a',surface:'#141414',text:'#faf6ee',mutedText:'#b8b0a2',border:'#faf6ee',dulcePink:'#1d1516',dulcePinkLight:'#f7e8ec',dulceChocolate:'#f3c65f',green:'#25a866',white:'#1c1b1a',redInk:'#ff5247',announcementBg:'#eb140c',announcementText:'#ffffff',announcementDot:'#0a0a0a',headerStripeStart:'#eb140c',headerStripeEnd:'#f3c65f',featureGradientStart:'#0a0a0a',featureGradientEnd:'#eb140c' } },
     { id: 'navidad', name: 'Navidad', note: 'Rojo festivo, verde y dorado', colors: ['#b52331', '#24563b', '#dbb75c'], palette: { primary:'#b52331',primaryDark:'#8f1925',cream:'#dbb75c',background:'#f2ecda',surface:'#fff9eb',text:'#203b2d',mutedText:'#5e6a5e',border:'#203b2d',dulcePink:'#f0d9d8',dulcePinkLight:'#fff0e9',dulceChocolate:'#6c3b36',green:'#24563b',white:'#fffaf0',redInk:'#98202b',announcementBg:'#1c5139',announcementText:'#fff4dc',announcementDot:'#dbb75c',headerStripeStart:'#1d6845',headerStripeEnd:'#b52331',featureGradientStart:'#1d6845',featureGradientEnd:'#b52331' } },
     { id: 'ano-nuevo', name: 'Año Nuevo', note: 'Azul noche y champagne', colors: ['#11192c', '#d7b76a', '#f8f3e8'], palette: { primary:'#d7b76a',primaryDark:'#b89445',cream:'#e7cf91',background:'#11192c',surface:'#1c2740',text:'#f8f3e8',mutedText:'#c6c1b7',border:'#f8f3e8',dulcePink:'#30334b',dulcePinkLight:'#f4e9d1',dulceChocolate:'#d7b76a',green:'#8cae9c',white:'#fffaf0',redInk:'#e7cf91',announcementBg:'#0b1223',announcementText:'#e7cf91',announcementDot:'#e7cf91',headerStripeStart:'#d7b76a',headerStripeEnd:'#f7e6b2',featureGradientStart:'#1c2740',featureGradientEnd:'#d7b76a' } },
     { id: 'san-valentin', name: 'San Valentín', note: 'Rosa suave y borgoña', colors: ['#ae3456', '#efd4db', '#4b2330'], palette: { primary:'#ae3456',primaryDark:'#842542',cream:'#dca4b0',background:'#f5e6e8',surface:'#fff6f6',text:'#4b2330',mutedText:'#785765',border:'#4b2330',dulcePink:'#efd4db',dulcePinkLight:'#fff0f3',dulceChocolate:'#6a3046',green:'#52735e',white:'#fffafb',redInk:'#842542',announcementBg:'#842542',announcementText:'#fff0f3',announcementDot:'#f1c3cf',headerStripeStart:'#ae3456',headerStripeEnd:'#e7b2bf',featureGradientStart:'#ae3456',featureGradientEnd:'#e7b2bf' } }
@@ -312,10 +366,11 @@
       const assets = [
         { key: 'logoHeader', title: 'Logo principal', subtitle: 'Se muestra en la parte superior del menú', fallback: '/assets/brand/cochi-logo-red.png', upload: 'Subir logo principal' },
         { key: 'logoFooter', title: 'Logo para fondo oscuro', subtitle: 'Se muestra en el pie de página', fallback: '/assets/brand/cochi-logo-cream.png', upload: 'Subir logo de pie de página' },
-        { key: 'isotipo', title: 'Isotipo / cerdito', subtitle: 'Se usa en la intro y los detalles de marca', fallback: '/assets/brand/cochi-isotipo-red.png', upload: 'Subir isotipo' }
+        { key: 'isotipo', title: 'Isotipo / cerdito', subtitle: 'Se usa en la intro y los detalles de marca', fallback: theme.preset === 'black-friday' ? '/assets/brand/cochi-isotipo-black-friday.png' : '/assets/brand/cochi-isotipo-red.png', upload: 'Subir isotipo' }
       ].map(asset => {
         const src = theme[asset.key] || asset.fallback;
-        return `<article class="theme-asset"><div class="theme-asset__preview"><img src="${esc(src)}" alt="Vista previa: ${asset.title}"></div><div class="theme-asset__copy"><strong>${asset.title}</strong><small>${asset.subtitle}</small><small>${theme[asset.key] ? 'Logo personalizado cargado' : 'Se usará el logo original de Cochi'}</small><div class="theme-asset__actions"><button type="button" class="btn btn--small" data-act="uploadThemeAsset" data-asset="${asset.key}">${theme[asset.key] ? 'Cambiar imagen' : asset.upload}</button>${theme[asset.key] ? `<button type="button" class="btn btn--danger" data-act="removeThemeAsset" data-asset="${asset.key}">Usar original</button>` : ''}</div></div></article>`;
+        const isBfIso = asset.key === 'isotipo' && src === '/assets/brand/cochi-isotipo-black-friday.png';
+        return `<article class="theme-asset"><div class="theme-asset__preview"${isBfIso ? ' style="background:#0a0a0a"' : ''}><img src="${esc(src)}" alt="Vista previa: ${asset.title}"></div><div class="theme-asset__copy"><strong>${asset.title}</strong><small>${asset.subtitle}</small><small>${isBfIso ? '🔥 Logo oficial Black Friday (% BF) activo' : theme[asset.key] ? 'Logo personalizado cargado' : 'Se usará el logo original de Cochi'}</small><div class="theme-asset__actions"><button type="button" class="btn btn--small" data-act="uploadThemeAsset" data-asset="${asset.key}">${theme[asset.key] ? 'Cambiar imagen' : asset.upload}</button>${asset.key === 'isotipo' && !isBfIso ? '<button type="button" class="btn btn--small btn--red" data-act="useBlackFridayLogo">🔥 Usar logo Black Friday (% BF)</button>' : ''}${theme[asset.key] ? `<button type="button" class="btn btn--danger" data-act="removeThemeAsset" data-asset="${asset.key}">Usar original</button>` : ''}</div></div></article>`;
       }).join('');
       return `<section class="card"><h2>Temáticas de temporada</h2><p class="card__intro">Elige una temática para cambiar la paleta de colores de todo el menú digital: fondos, textos, botones, secciones y detalles. El cambio se publica cuando pulses <strong>Guardar cambios</strong>.</p><div class="theme-grid">${cards}</div><p class="preview">Tema activo: <strong>${esc(activePreset.name)}</strong>. Puedes volver al diseño original en cualquier momento.</p></section>
         <section class="card"><div class="theme-color-heading"><div><h2>Personalizar colores HEX</h2><p class="card__intro">Edita cada color de <strong>${esc(activePreset.name)}</strong>. Escribe el código hexadecimal o usa el selector visual. Cada temática guarda su propia paleta.</p></div><button type="button" class="btn btn--small" data-act="resetThemeColors">Restablecer paleta</button></div><div class="theme-color-groups">${colorGroups}</div><p class="muted">Usa el formato <strong>#RRGGBB</strong>, por ejemplo <strong>#EB140C</strong>. Los cambios se publican al pulsar Guardar cambios.</p></section>
@@ -388,6 +443,37 @@
       return `<section class="card"><h2>Horario de pedidos</h2><p class="card__intro">Los clientes solo pueden enviar su pedido dentro de este horario (hora de Caracas). "00:00 a 23:59" significa todo el día. Si cierras después de medianoche, pon una hora menor que la de apertura (ej. abre 18:00, cierra 01:00). Los textos del sitio y de la factura se actualizan solos.</p>${sw('settings.ordersPaused', Boolean(s.ordersPaused), 'Pausar pedidos ahora (cierre temporal)')}</section>${rows}`;
     },
     ofertas() {
+      const dd = data.settings.dailyDiscount ||= { enabled: true, badge: '🔥 DESCUENTO POR EL DÍA DE HOY · % BF', title: 'Descuento por el día de hoy', subtitle: 'Aprovecha hoy precios especiales por tiempo limitado en nuestros platos seleccionados. El descuento se aplica directo a tu pedido.', percent: 15, slugs: ['shawarma-cesar', 'bandeja-3-carnes', 'arroz-mega-box', 'costilla-medio-kilo-sola'] };
+      const ddPct = Math.max(1, Math.min(90, Number(dd.percent) || 15));
+      const ddSlugs = Array.isArray(dd.slugs) ? dd.slugs : [];
+      const eligibleProducts = data.products.filter(p => !p.is_coming_soon && p.is_visible !== false);
+      const dealChecks = eligibleProducts.map(p => {
+        const on = ddSlugs.includes(p.slug) || Number(p.discount_pct) > 0;
+        const pct = Number(p.discount_pct) > 0 ? Number(p.discount_pct) : ddPct;
+        const nowPrice = Math.round(Number(p.price_usd || 0) * (100 - pct)) / 100;
+        return `<label class="chk chk--deal${on ? ' is-on' : ''}"><input type="checkbox" data-act-change="dailyDealSlug" value="${esc(p.slug)}" ${ddSlugs.includes(p.slug) ? 'checked' : ''}><span><strong>${esc(p.name)}</strong><small>$${money(p.price_usd)} → <b>Hoy $${money(nowPrice)} (-${pct}%)</b></small></span></label>`;
+      }).join('');
+      const dailyDiscountCard = `<section class="card card--deal">
+        <div class="section-head">
+          <div>
+            <h2>🔥 Descuento por el día de hoy</h2>
+            <p class="card__intro">Muestra una vitrina destacada arriba del menú con cuenta regresiva del día y aplica el descuento automáticamente en los platos seleccionados.</p>
+          </div>
+          ${sw('settings.dailyDiscount.enabled', dd.enabled !== false, 'Activo hoy en el menú')}
+        </div>
+        <div class="row2">
+          ${field('Porcentaje de descuento de hoy (%)', 'settings.dailyDiscount.percent', ddPct, 'type="number" data-t="n" min="1" max="90" step="1" data-after="rerender"', 'Se aplica a todos los platos marcados abajo.')}
+          ${field('Etiqueta superior (badge)', 'settings.dailyDiscount.badge', dd.badge || '🔥 DESCUENTO POR EL DÍA DE HOY · % BF', 'maxlength="50"')}
+        </div>
+        <div class="row2">
+          ${field('Título de la sección', 'settings.dailyDiscount.title', dd.title || 'Descuento por el día de hoy', 'maxlength="80"')}
+          ${field('Mensaje descriptivo', 'settings.dailyDiscount.subtitle', dd.subtitle || '', 'maxlength="220"')}
+        </div>
+        <div class="field">
+          <span>Platos incluidos en el Descuento por el día de hoy (${ddSlugs.length} seleccionados)</span>
+          <div class="checks checks--deals">${dealChecks}</div>
+        </div>
+      </section>`;
       const rules = data.upsells.map((u, i) => {
         const p = data.products.find(x => x.slug === u.add_slug), saving = p ? Math.max(0, p.price_usd - u.price_usd) : 0;
         return `<article class="item"><div class="item__fields">${field('Título', `upsells.${i}.title`, u.title, 'maxlength="60"')}
@@ -401,7 +487,7 @@
         <div class="item__bar">${sw(`upsells.${i}.active`, u.active !== false, 'Activa')}<button type="button" class="btn btn--danger" data-act="delRule" data-i="${i}">Eliminar</button></div></article>`;
       }).join('');
       const ann = data.announcements.map((a, i) => `<div class="row-inline"><label class="field"><span class="sr-only">Aviso ${i + 1}</span><input data-b="announcements.${i}" value="${esc(a)}" maxlength="60"></label><button type="button" class="btn btn--danger" data-act="delAnn" data-i="${i}" aria-label="Quitar aviso">Quitar</button></div>`).join('');
-      return `<section class="card"><h2>Sugerencias al pedir</h2><p class="card__intro">Ofertas que aparecen al elegir un producto y en el pedido, por ejemplo: papas por $1 con cada shawarma. El ahorro se calcula solo.</p><button type="button" class="btn btn--red" data-act="addRule">Agregar sugerencia</button></section>${rules}
+      return `${dailyDiscountCard}<section class="card"><h2>Sugerencias al pedir</h2><p class="card__intro">Ofertas que aparecen al elegir un producto y en el pedido, por ejemplo: papas por $1 con cada shawarma. El ahorro se calcula solo.</p><button type="button" class="btn btn--red" data-act="addRule">Agregar sugerencia</button></section>${rules}
         <section class="card"><h2>Avisos de la barra roja</h2><p class="card__intro">Frases que giran en la franja superior del sitio. Máximo 8.</p>${ann}<button type="button" class="btn btn--small" data-act="addAnn" ${data.announcements.length >= 8 ? 'disabled' : ''}>Agregar aviso</button></section>`;
     },
     inicio() {
@@ -514,30 +600,71 @@
     },
     clientes() {
       const q = customerQuery.trim().toLowerCase();
+      const allDb = allDatabaseCustomers();
       const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
       const lastAt = c => String((Array.isArray(c.orders) && c.orders[0]?.createdAt) || '');
       const sorters = { recientes: (a, b) => lastAt(b).localeCompare(lastAt(a)), pedidos: (a, b) => (b.orders?.length || 0) - (a.orders?.length || 0), gasto: (a, b) => spent(b) - spent(a), nombre: (a, b) => String(a.name).localeCompare(String(b.name), 'es') };
-      const rows = customers.filter(c => !q || `${c.name} ${c.phone} ${c.email || ''} ${c.sector || ''}`.toLowerCase().includes(q)).sort(sorters[customerSort] || sorters.recientes);
+      const rows = allDb.filter(c => !q || `${c.name} ${c.phone} ${c.email || ''} ${c.sector || ''}`.toLowerCase().includes(q)).sort(sorters[customerSort] || sorters.recientes);
+      const exportList = filteredExportCustomers();
       const eligible = rows.filter(c => c.marketingConsent && c.marketingChannel !== 'email');
       const chosen = eligible.filter(c => selectedCustomerIds.has(String(c.id)));
+      const totalOrdersCount = exportList.reduce((sum, c) => sum + (Array.isArray(c.orders) ? c.orders.length : 0), 0);
+      const totalSpentSum = exportList.reduce((sum, c) => sum + spent(c), 0);
+      const tablePreviewRows = exportList.slice(0, 12).map((c, idx) => {
+        const list = Array.isArray(c.orders) ? c.orders : [];
+        const intlPhone = waPhone(c.phone);
+        return `<tr><td>${idx + 1}</td><td><strong>${esc(c.name)}</strong></td><td><code>+${esc(intlPhone)}</code><br><small class="muted">${esc(c.phone)}</small></td><td>${esc(c.sector || '—')}</td><td>${list.length}</td><td>${moneyText(spent(c))}</td><td>${list[0] ? esc(dateTime(list[0].createdAt)) : '—'}</td></tr>`;
+      }).join('');
+      const exportHubCard = `<section class="card card--export-hub">
+        <div class="section-head">
+          <div>
+            <h2>📂 Exportar base de datos de clientes y teléfonos</h2>
+            <p class="card__intro">Descarga el directorio de todas las personas y números de teléfono que han pedido en Cochi en formato <strong>Excel (.xls)</strong>, <strong>PDF</strong> o <strong>CSV</strong> para pasarlo a otra base de datos o sistema externo.</p>
+          </div>
+          <span class="chip chip--on">${exportList.length} contacto(s) listos</span>
+        </div>
+        <div class="metric-grid metric-grid--4">
+          <div class="metric"><strong>${allDb.length}</strong><span>Personas en base de datos</span></div>
+          <div class="metric"><strong>${exportList.length}</strong><span>Teléfonos a exportar</span></div>
+          <div class="metric"><strong>${totalOrdersCount}</strong><span>Pedidos acumulados</span></div>
+          <div class="metric"><strong>${moneyText(totalSpentSum)}</strong><span>Total histórico</span></div>
+        </div>
+        <div class="export-controls">
+          <label class="field">¿Qué registros deseas exportar?
+            <select id="customerExportFilter">
+              <option value="all" ${customerExportFilter === 'all' ? 'selected' : ''}>Todos los clientes y teléfonos que han pedido (${allDb.length})</option>
+              <option value="whatsapp" ${customerExportFilter === 'whatsapp' ? 'selected' : ''}>Solo clientes que autorizaron promociones por WhatsApp (${allDb.filter(c => c.marketingConsent && c.marketingChannel !== 'email').length})</option>
+              <option value="frequent" ${customerExportFilter === 'frequent' ? 'selected' : ''}>Solo clientes frecuentes con 2 o más pedidos (${allDb.filter(c => (c.orders || []).length >= 2).length})</option>
+              <option value="search" ${customerExportFilter === 'search' ? 'selected' : ''}>Solo los filtrados en el buscador (${rows.length})</option>
+            </select>
+          </label>
+          <div class="export-btns">
+            <button type="button" class="btn btn--red" data-act="exportCustomersExcel">📊 Exportar en Excel (.xls)</button>
+            <button type="button" class="btn btn--ready" data-act="exportCustomersPdf">📄 Exportar en PDF</button>
+            <button type="button" class="btn btn--small" data-act="exportCustomers">🗄️ Descargar CSV (Base de Datos)</button>
+            <button type="button" class="btn btn--small" data-act="copyCustomerPhones">📋 Copiar teléfonos y nombres</button>
+          </div>
+        </div>
+        ${exportList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>#</th><th>Nombre y Apellido</th><th>Teléfono (+58)</th><th>Sector</th><th>Pedidos</th><th>Total USD</th><th>Último pedido</th></tr></thead><tbody>${tablePreviewRows}</tbody></table>${exportList.length > 12 ? `<p class="muted" style="margin:8px 0 0">Mostrando vista previa de los primeros 12 de ${exportList.length} registros. El archivo Excel / PDF incluye los ${exportList.length} completos.</p>` : ''}</div>` : '<p class="muted">Aún no hay registros con ese filtro para exportar.</p>'}
+      </section>`;
       const cards = rows.map(c => {
         const customerOrders = Array.isArray(c.orders) ? c.orders : [];
         const last = customerOrders[0], wa = waPhone(c.phone);
         const canCampaign = Boolean(c.marketingConsent && c.marketingChannel !== 'email');
         const frequent = customerOrders.filter(o => !isCancelled(o)).length >= 3;
-        return `<article class="item"><div class="item__fields"><div class="customer-head"><h3>${esc(c.name)}${frequent ? ' <span class="chip chip--prep">Cliente frecuente</span>' : ''}</h3>${canCampaign ? `<label class="customer-check"><input type="checkbox" data-customer-select="${esc(c.id)}" ${selectedCustomerIds.has(String(c.id)) ? 'checked' : ''}> Seleccionar</label>` : ''}</div><p class="preview">Teléfono: ${esc(c.phone)}${c.email ? ` · Correo: ${esc(c.email)}` : ''}</p>
+        return `<article class="item"><div class="item__fields"><div class="customer-head"><h3>${esc(c.name)}${frequent ? ' <span class="chip chip--prep">Cliente frecuente</span>' : ''}</h3>${canCampaign ? `<label class="customer-check"><input type="checkbox" data-customer-select="${esc(c.id)}" ${selectedCustomerIds.has(String(c.id)) ? 'checked' : ''}> Seleccionar</label>` : ''}</div><p class="preview">Teléfono: <strong>+${esc(wa)}</strong> (${esc(c.phone)})${c.email ? ` · Correo: ${esc(c.email)}` : ''}</p>
           <p class="preview">${c.address ? `Dirección: ${esc(c.address)} · ${esc(c.sector || '')}` : 'Sin dirección registrada'}${c.reference ? ` · Ref.: ${esc(c.reference)}` : ''}</p>
           <p class="preview">${customerOrders.length} pedido(s) · Total: ${moneyText(spent(c))} · ${last ? `Último: ${dateTime(last.createdAt)}` : 'Sin pedidos'}</p>
           <p class="preview">${canCampaign ? `Autorizó promociones por WhatsApp${c.marketingConsentAt ? ` · ${dateTime(c.marketingConsentAt)}` : ''}` : c.marketingConsent ? 'Autorizó promociones por correo' : 'No autorizó promociones por WhatsApp'}</p>
           ${customerOrders.slice(0, 5).map(o => `<div class="preview"><strong>${esc(o.id || 'Pedido')}</strong> · ${dateTime(o.createdAt)} · ${moneyText(o.finalTotalUSD ?? o.total)}<br>${(o.items || []).map(it => `${esc(it.quantity)}× ${esc(it.name)}`).join(' · ')}</div>`).join('')}
-        </div><div class="item__bar"><a class="btn btn--small" href="${waUrl(wa)}" target="_blank" rel="noopener">Abrir WhatsApp</a>${c.marketingConsent ? `<button type="button" class="btn btn--danger" data-act="revokeConsent" data-customer-id="${esc(c.id)}">Retirar autorización</button>` : ''}</div></article>`;
+        </div><div class="item__bar"><a class="btn btn--small" href="${waUrl(wa)}" target="_blank" rel="noopener">Abrir WhatsApp</a>${c.marketingConsent && !String(c.id).startsWith('ord-') ? `<button type="button" class="btn btn--danger" data-act="revokeConsent" data-customer-id="${esc(c.id)}">Retirar autorización</button>` : ''}</div></article>`;
       }).join('');
       const ready = campaignLinksReady ? chosen : [];
       const campaignCards = ready.map(c => {
         const message = campaignText.replace(/\{nombre\}/g, c.name || '');
         return `<div class="campaign-link"><strong>${esc(c.name)}</strong><span>${esc(c.phone)}</span><a class="btn btn--small" href="${waUrl(waPhone(c.phone), message)}" target="_blank" rel="noopener">Abrir mensaje</a></div>`;
       }).join('');
-      return `<section class="card"><h2>Clientes de Cochi</h2><p class="card__intro">Los datos se guardan en la base de datos conectada al servidor y solo son visibles en este panel privado.</p><input type="search" id="customerSearch" placeholder="Buscar por nombre, teléfono o correo" value="${esc(customerQuery)}" aria-label="Buscar clientes"><div class="metric-grid"><div class="metric"><strong>${customers.length}</strong><span>Clientes guardados</span></div><div class="metric"><strong>${customers.filter(c=>c.marketingConsent && c.marketingChannel !== 'email').length}</strong><span>Autorizaron WhatsApp</span></div></div><p class="preview">${rows.length} cliente(s) encontrados · ${eligible.length} autorizados en esta búsqueda.</p><div class="item__bar"><button type="button" class="btn btn--small" data-act="selectAllCustomers">Seleccionar autorizados</button><button type="button" class="btn btn--small" data-act="clearCustomerSelection">Limpiar selección</button><button type="button" class="btn btn--small" data-act="refreshCustomers">Actualizar</button><button type="button" class="btn btn--small" data-act="exportCustomers">Descargar para Excel</button><label class="field field--inline">Ordenar por<select id="customerSort"><option value="recientes" ${customerSort === 'recientes' ? 'selected' : ''}>Pedido más reciente</option><option value="pedidos" ${customerSort === 'pedidos' ? 'selected' : ''}>Más pedidos</option><option value="gasto" ${customerSort === 'gasto' ? 'selected' : ''}>Mayor gasto</option><option value="nombre" ${customerSort === 'nombre' ? 'selected' : ''}>Nombre (A-Z)</option></select></label></div></section><section class="card"><h2>Preparar campaña por WhatsApp</h2><p class="card__intro">Selecciona solo clientes que autorizaron promociones. Se generará un enlace individual para abrir cada chat con el texto listo; tú decides cuándo enviarlo.</p><label class="field">Mensaje de promoción<textarea id="campaignText" rows="4" maxlength="900">${esc(campaignText)}</textarea><small>Puedes usar {nombre} para personalizar el saludo.</small></label><p class="muted">${selectedCustomerIds.size} seleccionado(s) · ${chosen.length} elegible(s) con autorización vigente.</p><button type="button" class="btn btn--red" data-act="prepareCampaign" ${chosen.length ? '' : 'disabled'}>Preparar ${chosen.length} mensaje(s)</button>${campaignLinksReady ? `<div class="campaign-results"><p class="preview">Mensajes listos para enviar individualmente: ${chosen.length}.</p>${campaignCards || '<p class="muted">No hay destinatarios seleccionados con autorización.</p>'}</div>` : ''}<p class="muted">WhatsApp no se envía automáticamente desde esta página. No se abrirán chats en cadena ni se enviarán mensajes sin revisión.</p></section>${cards || '<section class="card"><p class="muted">Todavía no hay clientes registrados.</p></section>'}`;
+      return `${exportHubCard}<section class="card"><h2>Directorio de clientes de Cochi</h2><p class="card__intro">Los datos se guardan en la base de datos conectada al servidor y solo son visibles en este panel privado.</p><input type="search" id="customerSearch" placeholder="Buscar por nombre, teléfono, sector o correo" value="${esc(customerQuery)}" aria-label="Buscar clientes"><p class="preview">${rows.length} cliente(s) encontrados · ${eligible.length} autorizados en esta búsqueda.</p><div class="item__bar"><button type="button" class="btn btn--small" data-act="selectAllCustomers">Seleccionar autorizados</button><button type="button" class="btn btn--small" data-act="clearCustomerSelection">Limpiar selección</button><button type="button" class="btn btn--small" data-act="refreshCustomers">Actualizar</button><button type="button" class="btn btn--small" data-act="exportCustomersExcel">Descargar Excel</button><button type="button" class="btn btn--small" data-act="exportCustomersPdf">Exportar PDF</button><label class="field field--inline">Ordenar por<select id="customerSort"><option value="recientes" ${customerSort === 'recientes' ? 'selected' : ''}>Pedido más reciente</option><option value="pedidos" ${customerSort === 'pedidos' ? 'selected' : ''}>Más pedidos</option><option value="gasto" ${customerSort === 'gasto' ? 'selected' : ''}>Mayor gasto</option><option value="nombre" ${customerSort === 'nombre' ? 'selected' : ''}>Nombre (A-Z)</option></select></label></div></section><section class="card"><h2>Preparar campaña por WhatsApp</h2><p class="card__intro">Selecciona solo clientes que autorizaron promociones. Se generará un enlace individual para abrir cada chat con el texto listo; tú decides cuándo enviarlo.</p><label class="field">Mensaje de promoción<textarea id="campaignText" rows="4" maxlength="900">${esc(campaignText)}</textarea><small>Puedes usar {nombre} para personalizar el saludo.</small></label><p class="muted">${selectedCustomerIds.size} seleccionado(s) · ${chosen.length} elegible(s) con autorización vigente.</p><button type="button" class="btn btn--red" data-act="prepareCampaign" ${chosen.length ? '' : 'disabled'}>Preparar ${chosen.length} mensaje(s)</button>${campaignLinksReady ? `<div class="campaign-results"><p class="preview">Mensajes listos para enviar individualmente: ${chosen.length}.</p>${campaignCards || '<p class="muted">No hay destinatarios seleccionados con autorización.</p>'}</div>` : ''}<p class="muted">WhatsApp no se envía automáticamente desde esta página. No se abrirán chats en cadena ni se enviarán mensajes sin revisión.</p></section>${cards || '<section class="card"><p class="muted">Todavía no hay clientes registrados.</p></section>'}`;
     }
   };
 
@@ -670,7 +797,12 @@
   function switchTab(id) {
     tab = TABS.some(([key]) => key === id) ? id : 'inicio';
     render(); window.scrollTo({ top: 0 });
-    if (tab === 'clientes') api('customers').then(r => { customers = r.customers || []; render(); }).catch(e => toast(e.message, true));
+    if (tab === 'clientes') {
+      Promise.all([
+        api('customers').then(r => { customers = r.customers || []; }),
+        storage !== 'none' ? api('orders').then(r => { orders = r.orders || []; }) : Promise.resolve()
+      ]).then(() => render()).catch(e => toast(e.message, true));
+    }
     if (['inicio', 'comandas', 'estadisticas'].includes(tab) && storage !== 'none') {
       api('orders').then(r => { orders = r.orders || []; if (!knownOrderIds) knownOrderIds = new Set(orders.map(o => String(o.id))); updateTitle(); if (!userIsBusy()) render(); }).catch(e => toast(e.message, true));
       startPolling();
@@ -700,7 +832,10 @@
   }
   function productRow(p, i) {
     const open = openSlug === p.slug;
+    const dd = data?.settings?.dailyDiscount;
+    const dealPct = Number(p.discount_pct) > 0 ? Number(p.discount_pct) : (dd?.enabled !== false && Array.isArray(dd?.slugs) && dd.slugs.includes(p.slug) ? Number(dd?.percent || 15) : 0);
     const metaBadges = [
+      dealPct > 0 ? `<span class="pmeta pmeta--star">🔥 Hoy -${dealPct}%</span>` : '',
       p.featured ? '<span class="pmeta pmeta--star">★ Destacado</span>' : '',
       `<span class="pmeta">👥 ${esc(p.serves || '1 persona')}</span>`,
       (p.options || []).length ? `<span class="pmeta">${p.options.length} opc.</span>` : '',
@@ -730,7 +865,8 @@
       ${open ? `<div class="editor">
         <div class="live-card-preview" aria-label="Vista previa en el menú">${thumb(p.image, 'live-card-preview__img')}<div class="live-card-preview__body"><small>${esc(p.category)}${p.tag ? ` · <b>${esc(p.tag)}</b>` : ''} · 👥 ${esc(p.serves || '1 persona')}</small><strong>${esc(p.name)}</strong><p>${esc(p.description || 'Sin descripción')}</p><span class="live-card-preview__price">$${money(p.price_usd)} · <em data-bs="${i}">Bs. ${bs(p.price_usd)}</em></span></div></div>
         <div class="row2">${field('Nombre', `products.${i}.name`, p.name, 'maxlength="80"')}<label class="field">Categoría<input data-b="products.${i}.category" value="${esc(p.category)}" list="catList" maxlength="40"><datalist id="catList">${categories().map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
-        <div class="row2">${field('¿Cuántas personas comen?', `products.${i}.serves`, p.serves || '1 persona', 'maxlength="32" list="servesList" placeholder="1 persona, 2 personas..."', 'Se muestra en el menú y calcula comensales en el carrito.')}${field('Etiqueta (opcional)', `products.${i}.tag`, p.tag || '', 'maxlength="16" list="tagList" placeholder="Nuevo, Más pedido, Picante..."', 'Aparece sobre la foto del producto en el menú.')}</div><datalist id="servesList"><option value="1 persona"><option value="1–2 personas"><option value="2 personas"><option value="2–3 personas"><option value="3–4 personas"><option value="4–5 personas"></datalist><datalist id="tagList"><option value="Nuevo"><option value="Más pedido"><option value="Picante"><option value="Oferta"><option value="Solo domingos"></datalist>
+        <div class="row2">${field('¿Cuántas personas comen?', `products.${i}.serves`, p.serves || '1 persona', 'maxlength="32" list="servesList" placeholder="1 persona, 2 personas..."', 'Se muestra en el menú y calcula comensales en el carrito.')}${field('Descuento especial hoy (%)', `products.${i}.discount_pct`, p.discount_pct || 0, 'type="number" data-t="n" min="0" max="90" step="1"', '0 = usa el descuento general de hoy si está marcado.')}</div>
+        ${field('Etiqueta (opcional)', `products.${i}.tag`, p.tag || '', 'maxlength="16" list="tagList" placeholder="Nuevo, Más pedido, Picante..."', 'Aparece sobre la foto del producto en el menú.')}<datalist id="servesList"><option value="1 persona"><option value="1–2 personas"><option value="2 personas"><option value="2–3 personas"><option value="3–4 personas"><option value="4–5 personas"></datalist><datalist id="tagList"><option value="Nuevo"><option value="Más pedido"><option value="Picante"><option value="Oferta"><option value="Solo domingos"></datalist>
         <label class="field">Descripción<textarea data-b="products.${i}.description" maxlength="420" rows="3">${esc(p.description)}</textarea></label>
         <div class="imgbox">${thumb(p.image)}<div class="imgbox__btns"><button type="button" class="btn btn--small" data-act="imgProduct" data-i="${i}">${p.image ? 'Cambiar foto' : 'Subir foto'}</button>${p.image ? `<button type="button" class="btn btn--danger" data-act="rmImg" data-i="${i}">Quitar foto</button>` : ''}</div></div>
         <div class="prow__bar">${sw(`products.${i}.featured`, p.featured, 'Destacado en favoritos')}${sw(`products.${i}.is_coming_soon`, p.is_coming_soon, 'Próximamente')}</div>
@@ -791,7 +927,21 @@
   const ACTIONS = {
     logout: async () => { await api('logout', { method: 'POST', body: '{}' }).catch(() => {}); location.reload(); },
     today: () => { data.settings.exchangeRateDate = today(); markDirty(); render(); },
-    chooseTheme(el) { data.settings.theme.preset = THEME_PRESETS.some(p => p.id === el.dataset.themeId) ? el.dataset.themeId : 'original'; data.settings.theme.customColors ||= {}; data.settings.theme.customColors[data.settings.theme.preset] ||= {}; markDirty(); render(); toast('Tema seleccionado. Puedes personalizar sus HEX y guardar los cambios.'); },
+    chooseTheme(el) {
+      data.settings.theme.preset = THEME_PRESETS.some(p => p.id === el.dataset.themeId) ? el.dataset.themeId : 'original';
+      if (data.settings.theme.preset === 'black-friday' && !data.settings.theme.isotipo) {
+        data.settings.theme.isotipo = '/assets/brand/cochi-isotipo-black-friday.png';
+      } else if (data.settings.theme.preset !== 'black-friday' && data.settings.theme.isotipo === '/assets/brand/cochi-isotipo-black-friday.png') {
+        data.settings.theme.isotipo = '';
+      }
+      data.settings.theme.customColors ||= {};
+      data.settings.theme.customColors[data.settings.theme.preset] ||= {};
+      markDirty(); render(); toast('Tema seleccionado. Puedes personalizar sus HEX y guardar los cambios.');
+    },
+    useBlackFridayLogo() {
+      data.settings.theme.isotipo = '/assets/brand/cochi-isotipo-black-friday.png';
+      markDirty(); render(); toast('Logo oficial de Black Friday (% BF) aplicado. Recuerda pulsar Guardar cambios.');
+    },
     resetThemeColors() { const preset = data.settings.theme.preset; if (data.settings.theme.customColors) delete data.settings.theme.customColors[preset]; data.settings.theme.customColors ||= {}; data.settings.theme.customColors[preset] = {}; markDirty(); render(); toast('Se restauró la paleta original de esta temática. Guarda los cambios.'); },
     async uploadThemeAsset(el) { const url = await uploadImage(1200); if (url) { data.settings.theme[el.dataset.asset] = url; markDirty(); render(); } },
     removeThemeAsset(el) { data.settings.theme[el.dataset.asset] = ''; markDirty(); render(); toast('Se usará el recurso original de Cochi.'); },
@@ -889,9 +1039,114 @@
       downloadCsv(`cochi-comandas-${today()}.csv`, rows); toast(`Se descargaron ${orders.length} comandas.`);
     },
     exportCustomers() {
-      const rows = [['Nombre', 'Teléfono', 'Correo', 'Dirección', 'Sector', 'Pedidos', 'Último pedido', 'Autorizó WhatsApp']];
-      customers.forEach(c => { const list = Array.isArray(c.orders) ? c.orders : []; rows.push([c.name, c.phone, c.email || '', c.address || '', c.sector || '', list.length, list[0] ? dateTime(list[0].createdAt) : '', c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No']); });
-      downloadCsv(`cochi-clientes-${today()}.csv`, rows); toast(`Se descargaron ${customers.length} clientes.`);
+      const listToExport = filteredExportCustomers();
+      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const rows = [['Nombre y Apellido', 'Teléfono Original', 'Teléfono Internacional (+58)', 'Correo', 'Sector', 'Dirección', 'Referencia', 'Pedidos', 'Total Gastado USD', 'Primer pedido', 'Último pedido', 'Platos pedidos', 'Autorizó WhatsApp']];
+      listToExport.forEach(c => {
+        const list = Array.isArray(c.orders) ? c.orders : [];
+        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}x ${it.name}`)))].slice(0, 12).join(' | ');
+        rows.push([c.name, c.phone, `+${waPhone(c.phone)}`, c.email || '', c.sector || '', c.address || '', c.reference || '', list.length, csvNumber(spent(c)), list.length ? dateTime(list[list.length - 1].createdAt) : '', list[0] ? dateTime(list[0].createdAt) : '', itemsSummary, c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No']);
+      });
+      downloadCsv(`cochi-clientes-${today()}.csv`, rows); toast(`Se descargaron ${listToExport.length} clientes en CSV.`);
+    },
+    exportCustomersExcel() {
+      const listToExport = filteredExportCustomers();
+      if (!listToExport.length) { toast('No hay clientes con este filtro para exportar.', true); return; }
+      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const trs = listToExport.map((c, idx) => {
+        const list = Array.isArray(c.orders) ? c.orders : [];
+        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}x ${it.name}`)))].slice(0, 15).join(', ');
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td>${esc(c.name)}</td>
+          <td style="mso-number-format:'\\@'">+${esc(waPhone(c.phone))}</td>
+          <td style="mso-number-format:'\\@'">${esc(c.phone)}</td>
+          <td>${esc(c.email || '')}</td>
+          <td>${esc(c.sector || '')}</td>
+          <td>${esc(c.address || '')}</td>
+          <td>${esc(c.reference || '')}</td>
+          <td>${list.length}</td>
+          <td>${money(spent(c))}</td>
+          <td>${list.length ? esc(dateTime(list[list.length - 1].createdAt)) : ''}</td>
+          <td>${list[0] ? esc(dateTime(list[0].createdAt)) : ''}</td>
+          <td>${esc(itemsSummary)}</td>
+          <td>${c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No'}</td>
+        </tr>`;
+      }).join('');
+      const html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px}th{background:#eb140c;color:#ffffff;font-weight:bold;padding:8px;border:1px solid #cccccc}td{padding:6px 8px;border:1px solid #dddddd}</style></head><body><table><thead><tr><th>#</th><th>Nombre y Apellido</th><th>Teléfono Internacional (+58)</th><th>Teléfono Original</th><th>Correo Electrónico</th><th>Sector / Zona</th><th>Dirección</th><th>Referencia</th><th>Cantidad de Pedidos</th><th>Total Gastado (USD)</th><th>Primer Pedido</th><th>Último Pedido</th><th>Historial de Platos</th><th>Autorizó WhatsApp</th></tr></thead><tbody>${trs}</tbody></table></body></html>`;
+      const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' });
+      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `cochi-base-clientes-${today()}.xls`;
+      document.body.appendChild(link); link.click();
+      setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 500);
+      toast(`Archivo Excel descargado con ${listToExport.length} clientes y teléfonos.`);
+    },
+    exportCustomersPdf() {
+      const listToExport = filteredExportCustomers();
+      if (!listToExport.length) { toast('No hay clientes con este filtro para exportar en PDF.', true); return; }
+      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const totalOrders = listToExport.reduce((sum, c) => sum + (Array.isArray(c.orders) ? c.orders.length : 0), 0);
+      const totalRevenue = listToExport.reduce((sum, c) => sum + spent(c), 0);
+      const rowsHtml = listToExport.map((c, idx) => {
+        const list = Array.isArray(c.orders) ? c.orders : [];
+        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}× ${it.name}`)))].slice(0, 6).join(', ');
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td><strong>${esc(c.name)}</strong>${c.email ? `<br><small>${esc(c.email)}</small>` : ''}</td>
+          <td><strong>+${esc(waPhone(c.phone))}</strong><br><small>${esc(c.phone)}</small></td>
+          <td>${esc(c.sector || '—')}${c.address ? `<br><small>${esc(c.address)}</small>` : ''}</td>
+          <td style="text-align:center"><strong>${list.length}</strong></td>
+          <td style="text-align:right"><strong>${moneyText(spent(c))}</strong></td>
+          <td>${list[0] ? esc(dateTime(list[0].createdAt)) : '—'}${itemsSummary ? `<br><small>${esc(itemsSummary)}</small>` : ''}</td>
+          <td style="text-align:center">${c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No'}</td>
+        </tr>`;
+      }).join('');
+      const pdfHtml = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Base de Datos de Clientes y Teléfonos · Cochi (${today()})</title><style>
+        @page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#181614;font-size:11px;line-height:1.4}
+        .head{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #eb140c;padding-bottom:10px;margin-bottom:14px}
+        .brand{font-size:24px;font-weight:900;color:#eb140c;letter-spacing:-.04em}
+        .sub{font-size:11px;color:#555;font-weight:700}
+        .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+        .stat{padding:8px 10px;border:1px solid #ddd;border-radius:8px;background:#faf8f2}
+        .stat strong{display:block;font-size:16px;color:#181614}
+        .stat span{font-size:10px;color:#666;text-transform:uppercase;font-weight:700}
+        table{width:100%;border-collapse:collapse}
+        th{background:#181614;color:#fff;text-align:left;padding:7px 8px;font-size:10px;text-transform:uppercase;letter-spacing:.04em}
+        td{padding:6px 8px;border-bottom:1px solid #e2ddd2;vertical-align:top}
+        tr:nth-child(even) td{background:#fcfbf8}
+        small{color:#666;font-size:9.5px}
+        .toolbar{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#181614;color:#fff;border-radius:8px;margin-bottom:14px}
+        .toolbar button{background:#eb140c;color:#fff;border:0;padding:8px 16px;border-radius:99px;font-weight:800;cursor:pointer;font-size:12px}
+        @media print{.toolbar{display:none}}
+      </style></head><body>
+        <div class="toolbar"><span>📄 Vista lista para guardar como PDF (${listToExport.length} clientes y teléfonos)</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
+        <header class="head"><div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DE BASE DE DATOS DE CLIENTES Y TELÉFONOS</div></div><div style="text-align:right"><div class="sub">Fecha de exportación: ${esc(today())}</div><div class="sub">Registros incluidos: ${listToExport.length}</div></div></header>
+        <section class="stats">
+          <div class="stat"><strong>${listToExport.length}</strong><span>Clientes / Teléfonos</span></div>
+          <div class="stat"><strong>${totalOrders}</strong><span>Pedidos Registrados</span></div>
+          <div class="stat"><strong>${moneyText(totalRevenue)}</strong><span>Monto Acumulado</span></div>
+          <div class="stat"><strong>${listToExport.filter(c => c.marketingConsent && c.marketingChannel !== 'email').length}</strong><span>Autorizaron WhatsApp</span></div>
+        </section>
+        <table><thead><tr><th>#</th><th>Cliente</th><th>Teléfono (+58)</th><th>Sector / Dirección</th><th>Pedidos</th><th>Total USD</th><th>Último Pedido / Platos</th><th>WhatsApp</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+        <script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script>
+      </body></html>`;
+      const win = window.open('', '_blank', 'width=960,height=780');
+      if (!win) {
+        toast('Permite las ventanas emergentes para abrir y guardar el PDF.', true);
+        return;
+      }
+      win.document.open(); win.document.write(pdfHtml); win.document.close();
+      toast('Reporte PDF abierto. Elige "Guardar como PDF" en la ventana de impresión.');
+    },
+    async copyCustomerPhones() {
+      const listToExport = filteredExportCustomers();
+      if (!listToExport.length) { toast('No hay teléfonos con este filtro para copiar.', true); return; }
+      const text = listToExport.map(c => `${c.name}\t+${waPhone(c.phone)}\t${c.phone}\t${c.sector || ''}\t${(c.orders || []).length} pedido(s)`).join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(`Se copiaron ${listToExport.length} teléfonos y nombres al portapapeles.`);
+      } catch {
+        toast('No se pudo copiar automáticamente.', true);
+      }
     },
     moveProduct(el) {
       const i = Number(el.dataset.i), dir = Number(el.dataset.dir), cat = data.products[i].category;
@@ -986,7 +1241,14 @@
     ruleDay(el) { const rule = data.upsells[el.dataset.i]; const set = new Set(rule.days || []); el.checked ? set.add(Number(el.value)) : set.delete(Number(el.value)); rule.days = [...set].sort(); markDirty(); },
     prodDay(el) { const p = data.products[el.dataset.i]; const set = new Set(p.availability_days || []); el.checked ? set.add(Number(el.value)) : set.delete(Number(el.value)); p.availability_days = [...set].sort(); markDirty(); },
     groupType(el) { const g = data.products[el.dataset.i].options[el.dataset.g]; g.type = el.value === 'multiple' ? 'multiple' : 'single'; g.max = g.type === 'single' ? 1 : Math.max(2, Number(g.max) || 3); g.min = g.required ? 1 : 0; markDirty(); $('#plist').innerHTML = productList(); },
-    groupReq(el) { const g = data.products[el.dataset.i].options[el.dataset.g]; g.required = el.checked; g.min = el.checked ? 1 : 0; markDirty(); }
+    groupReq(el) { const g = data.products[el.dataset.i].options[el.dataset.g]; g.required = el.checked; g.min = el.checked ? 1 : 0; markDirty(); },
+    dailyDealSlug(el) {
+      const dd = data.settings.dailyDiscount ||= { enabled: true, badge: '🔥 DESCUENTO POR EL DÍA DE HOY · % BF', title: 'Descuento por el día de hoy', subtitle: '', percent: 15, slugs: [] };
+      const set = new Set(Array.isArray(dd.slugs) ? dd.slugs : []);
+      if (el.checked) set.add(el.value); else set.delete(el.value);
+      dd.slugs = [...set];
+      markDirty(); render();
+    }
   };
 
   document.addEventListener('click', async event => {
@@ -1040,6 +1302,7 @@
     if (event.target.id === 'statsPeriod') { statsPeriod = event.target.value; render(); return; }
     if (event.target.id === 'ordersToday') { ordersToday = event.target.checked; render(); return; }
     if (event.target.id === 'customerSort') { customerSort = event.target.value; render(); return; }
+    if (event.target.id === 'customerExportFilter') { customerExportFilter = event.target.value; render(); return; }
     const el = event.target.closest('[data-act-change]'); if (el) CHANGES[el.dataset.actChange](el);
     const hexInput = event.target.closest('[data-theme-color-hex]');
     if (hexInput && !/^#[0-9a-fA-F]{6}$/.test(hexInput.value.trim())) {

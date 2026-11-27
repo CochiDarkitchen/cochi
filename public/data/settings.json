@@ -53,10 +53,23 @@
       "to": "23:59"
     }
   ],
+  "dailyDiscount": {
+    "enabled": true,
+    "badge": "🔥 DESCUENTO POR EL DÍA DE HOY · % BF",
+    "title": "Descuento por el día de hoy",
+    "subtitle": "Aprovecha hoy precios especiales por tiempo limitado en nuestros platos seleccionados. El descuento se aplica directo a tu pedido.",
+    "percent": 15,
+    "slugs": [
+      "shawarma-cesar",
+      "bandeja-3-carnes",
+      "arroz-mega-box",
+      "costilla-medio-kilo-sola"
+    ]
+  },
   "theme": {
-    "preset": "original",
+    "preset": "black-friday",
     "logoHeader": "",
     "logoFooter": "",
-    "isotipo": ""
+    "isotipo": "/assets/brand/cochi-isotipo-black-friday.png"
   }
 }
