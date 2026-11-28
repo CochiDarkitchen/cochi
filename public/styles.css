@@ -830,3 +830,23 @@ html[data-cochi-theme="black-friday"] .confirm-pay{background:#1c1b1a;color:var(
 html[data-cochi-theme="black-friday"] .drawer-step.is-active{background:#eb140c;color:#fff}
 html[data-cochi-theme="black-friday"] .drawer-step.is-active span{background:#0a0a0a;color:#f3c65f}
 
+/* ---- Sección Happy Hour Cochi (Activación automática por horario) ---- */
+.nav-happy-hour{color:#d97706!important;font-weight:900!important}
+html[data-cochi-theme="black-friday"] .nav-happy-hour{color:#f3c65f!important}
+.qf-chip--happy{background:rgba(243,198,95,.18);border-color:rgba(243,198,95,.55);color:#f3c65f}
+.qf-chip--happy.is-active{background:#f3c65f;border-color:#f3c65f;color:#0a0a0a}
+
+.happy-hour{padding-top:clamp(22px,3.5vw,38px);padding-bottom:clamp(16px,2.5vw,28px)}
+.happy-hour[hidden]{display:none!important}
+.happy-hour__box{position:relative;overflow:hidden;border-radius:var(--radius-lg);padding:clamp(24px,4vw,42px);background:radial-gradient(circle at 8% 15%,rgba(243,198,95,.25),transparent 42%),radial-gradient(circle at 92% 85%,rgba(235,20,12,.22),transparent 45%),linear-gradient(135deg,#120e0a 0%,#1f150e 55%,#2b140d 100%);color:#faf6ee;border:1.5px solid rgba(243,198,95,.55);box-shadow:0 26px 65px -20px rgba(0,0,0,.55)}
+.happy-hour__box.is-upcoming{border-style:dashed;opacity:.95}
+.happy-hour__badge{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;background:linear-gradient(90deg,#f3c65f,#e59b25);color:#0a0a0a;font-size:11.5px;font-weight:900;letter-spacing:.12em;text-transform:uppercase;box-shadow:0 8px 22px rgba(243,198,95,.32)}
+.happy-hour__timer{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;background:rgba(235,20,12,.22);border:1px solid rgba(235,20,12,.55);color:#fff;font-size:11.5px;font-weight:800;letter-spacing:.03em}
+.happy-hour__box h2 em{color:#f3c65f}
+.happy-hour__seal{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:118px;height:118px;border-radius:50%;background:#0a0a0a;border:2px solid #f3c65f;box-shadow:0 14px 34px rgba(0,0,0,.55);transform:rotate(-6deg);flex:none}
+.happy-hour__seal img{width:64px;height:64px;object-fit:contain}
+.happy-hour__seal span{font-size:10px;font-weight:900;letter-spacing:.14em;line-height:1.1;text-align:center;color:#f3c65f}
+.deal-card--happy:hover{border-color:#f3c65f}
+.deal-card__ribbon--happy{background:linear-gradient(90deg,#f3c65f,#e59b25);color:#0a0a0a;box-shadow:0 6px 16px rgba(243,198,95,.4)}
+
+

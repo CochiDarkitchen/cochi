@@ -282,13 +282,82 @@
       slugs: Array.isArray(raw.slugs) ? raw.slugs : DEFAULT_DAILY_DISCOUNT.slugs
     };
   }
-  function productDailyDiscountPct(product) {
+  function dailyDiscountOnlyPct(product) {
     if (!product || product.is_coming_soon) return 0;
     const dd = dailyDiscountConfig();
     if (!dd.enabled) return 0;
     if (Number(product.discount_pct) > 0) return Math.min(90, Number(product.discount_pct));
     if (Array.isArray(dd.slugs) && dd.slugs.includes(product.slug)) return dd.percent;
     return 0;
+  }
+  const DEFAULT_HAPPY_HOUR = {
+    enabled: true,
+    badge: '🍹 HAPPY HOUR COCHI · DESCUENTO POR HORA',
+    title: 'Happy Hour en Cochi',
+    subtitle: 'Se activa automáticamente al llegar la hora programada. ¡Aprovecha el descuento especial durante este horario!',
+    percent: 20,
+    from: '17:00',
+    to: '23:30',
+    days: [4, 5, 6, 0],
+    showTeaser: true,
+    slugs: ['shawarma-mixto', 'tenders-alitas-combo', 'churrasco-pollo', 'papas-grandes']
+  };
+  function happyHourConfig() {
+    const raw = config.happyHour && typeof config.happyHour === 'object' ? config.happyHour : {};
+    return {
+      enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : DEFAULT_HAPPY_HOUR.enabled,
+      badge: String(raw.badge || DEFAULT_HAPPY_HOUR.badge).trim(),
+      title: String(raw.title || DEFAULT_HAPPY_HOUR.title).trim(),
+      subtitle: String(raw.subtitle || DEFAULT_HAPPY_HOUR.subtitle).trim(),
+      percent: Number.isFinite(Number(raw.percent)) && Number(raw.percent) > 0 ? Math.min(90, Number(raw.percent)) : DEFAULT_HAPPY_HOUR.percent,
+      from: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw.from || '')) ? String(raw.from) : DEFAULT_HAPPY_HOUR.from,
+      to: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw.to || '')) ? String(raw.to) : DEFAULT_HAPPY_HOUR.to,
+      days: Array.isArray(raw.days) ? raw.days.map(Number) : DEFAULT_HAPPY_HOUR.days,
+      showTeaser: raw.showTeaser !== undefined ? Boolean(raw.showTeaser) : true,
+      slugs: Array.isArray(raw.slugs) ? raw.slugs : DEFAULT_HAPPY_HOUR.slugs
+    };
+  }
+  function happyHourState() {
+    const hh = happyHourConfig();
+    const now = caracasNow();
+    const prevDay = (now.day + 6) % 7;
+    const isDay = !hh.days.length || hh.days.includes(now.day);
+    const isPrevDay = !hh.days.length || hh.days.includes(prevDay);
+    const fromMin = toMinutes(hh.from);
+    const toMin = toMinutes(hh.to === '23:59' ? '24:00' : hh.to);
+    let isActiveNow = false;
+    let endsInMin = 0;
+    if (hh.enabled) {
+      if (fromMin < toMin) {
+        isActiveNow = isDay && now.minutes >= fromMin && now.minutes < toMin;
+        if (isActiveNow) endsInMin = toMin - now.minutes;
+      } else {
+        const inTodayLate = isDay && now.minutes >= fromMin;
+        const inPrevOvernight = isPrevDay && now.minutes < toMin;
+        isActiveNow = inTodayLate || inPrevOvernight;
+        if (inTodayLate) endsInMin = (1440 - now.minutes) + toMin;
+        else if (inPrevOvernight) endsInMin = toMin - now.minutes;
+      }
+    }
+    const isUpcomingToday = Boolean(hh.enabled && isDay && !isActiveNow && now.minutes < fromMin);
+    const startsInMin = isUpcomingToday ? (fromMin - now.minutes) : 0;
+    return { ...hh, isDay, isActiveNow, isUpcomingToday, startsInMin, endsInMin };
+  }
+  function productHappyHourPct(product) {
+    if (!product || product.is_coming_soon) return 0;
+    const st = happyHourState();
+    if (!st.isActiveNow) return 0;
+    return Array.isArray(st.slugs) && st.slugs.includes(product.slug) ? st.percent : 0;
+  }
+  function productDiscountKind(product) {
+    const hhPct = productHappyHourPct(product);
+    const ddPct = dailyDiscountOnlyPct(product);
+    if (hhPct > 0 && hhPct >= ddPct) return 'happy-hour';
+    if (ddPct > 0) return 'daily';
+    return '';
+  }
+  function productDailyDiscountPct(product) {
+    return Math.max(dailyDiscountOnlyPct(product), productHappyHourPct(product));
   }
   function effectiveProductPrice(product) {
     const base = Number(product?.price_usd || 0);
@@ -382,7 +451,7 @@
     const section = $('#descuento-hoy'), grid = $('#dailyDiscountGrid');
     if (!section || !grid) return;
     const dd = dailyDiscountConfig();
-    const dealProducts = dd.enabled ? products.filter(p => p.is_visible && !p.is_coming_soon && productDailyDiscountPct(p) > 0) : [];
+    const dealProducts = dd.enabled ? products.filter(p => p.is_visible && !p.is_coming_soon && dailyDiscountOnlyPct(p) > 0) : [];
     section.hidden = !dealProducts.length;
     $$('[data-daily-discount-nav]').forEach(el => { el.hidden = !dealProducts.length; });
     if (!dealProducts.length) { grid.innerHTML = ''; return; }
@@ -431,6 +500,69 @@
       </article>`;
     }).join('');
   }
+  let lastHappyHourActive = null;
+  function renderHappyHour() {
+    const section = $('#happy-hour'), grid = $('#happyHourGrid'), box = $('#happyHourBox');
+    if (!section || !grid) return;
+    const st = happyHourState();
+    const hhProducts = st.enabled ? products.filter(p => p.is_visible && !p.is_coming_soon && Array.isArray(st.slugs) && st.slugs.includes(p.slug)) : [];
+    const shouldShow = hhProducts.length > 0 && (st.isActiveNow || (st.showTeaser && st.isUpcomingToday));
+    section.hidden = !shouldShow;
+    $$('[data-happy-hour-nav]').forEach(el => { el.hidden = !shouldShow; });
+    if (!shouldShow) { grid.innerHTML = ''; return; }
+    if (box) box.classList.toggle('is-upcoming', !st.isActiveNow);
+    const badgeEl = $('#happyHourBadge'), titleEl = $('#happyHourTitle'), subEl = $('#happyHourSubtitle'), timerEl = $('#happyHourTimer');
+    if (badgeEl) badgeEl.textContent = st.badge;
+    if (titleEl) {
+      const words = st.title.split(/\s+/);
+      titleEl.innerHTML = words.length > 1 ? `${escapeHtml(words.slice(0, -1).join(' '))} <em>${escapeHtml(words[words.length - 1])}.</em>` : `${escapeHtml(st.title)}`;
+    }
+    if (subEl) {
+      subEl.textContent = st.isActiveNow
+        ? `${st.subtitle} (Horario activo: ${fmtHour(st.from)} a ${fmtHour(st.to)}).`
+        : `Programado para hoy de ${fmtHour(st.from)} a ${fmtHour(st.to)}. Apenas llegue la hora, el -${st.percent}% se activará automáticamente.`;
+    }
+    if (timerEl) {
+      if (st.isActiveNow) {
+        const hrs = Math.floor(st.endsInMin / 60), mins = st.endsInMin % 60;
+        timerEl.textContent = `⚡ ACTIVO AHORA · Termina a las ${fmtHour(st.to)} (${hrs ? `${hrs} h ` : ''}${mins} min)`;
+      } else {
+        const hrs = Math.floor(st.startsInMin / 60), mins = st.startsInMin % 60;
+        timerEl.textContent = `⏰ Se activa solo a las ${fmtHour(st.from)} (en ${hrs ? `${hrs} h ` : ''}${mins} min)`;
+      }
+    }
+    grid.innerHTML = hhProducts.map(product => {
+      const pct = st.percent;
+      const hhPrice = Math.round(Number(product.price_usd || 0) * (100 - pct)) / 100;
+      const saving = Math.max(0, Math.round((Number(product.price_usd || 0) - hhPrice) * 100) / 100);
+      const ves = getConvertedPrice(hhPrice);
+      const serves = productServes(product);
+      const [, maxP] = productServesRange(product);
+      const photo = safeAssetPath(product.image);
+      const media = photo
+        ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(product.name)}" width="520" height="360" loading="lazy">`
+        : defaultGraphic(product);
+      return `<article class="deal-card deal-card--happy${st.isActiveNow ? '' : ' is-teaser'}" data-product-card="${escapeHtml(product.slug)}">
+        <div class="deal-card__media">${media}
+          <span class="deal-card__ribbon deal-card__ribbon--happy">🍹 HAPPY HOUR -${pct}%</span>
+          <span class="deal-card__save">${st.isActiveNow ? `Ahorras ${currencyUSD(saving)}` : `Desde las ${fmtHour(st.from)}`}</span>
+        </div>
+        <div class="deal-card__body">
+          <div class="deal-card__meta"><span>${escapeHtml(product.category)}</span><span>${maxP >= 2 ? '👥' : '👤'} ${escapeHtml(serves)}</span></div>
+          <h3><button type="button" class="product-card__open" data-product-slug="${escapeHtml(product.slug)}">${escapeHtml(product.name)}</button></h3>
+          <p>${escapeHtml(product.description)}</p>
+          <div class="deal-card__foot">
+            <div class="deal-card__prices">
+              <span class="deal-card__old">Normal <s>${currencyUSD(product.price_usd)}</s></span>
+              <strong class="deal-card__now">${st.isActiveNow ? `Ahora ${currencyUSD(hhPrice)}` : `Happy Hour ${currencyUSD(hhPrice)}`}</strong>
+              ${ves !== null ? `<small class="deal-card__ves">${currencyVES(ves)}</small>` : ''}
+            </div>
+            <div class="product-card__action" data-card-action="${escapeHtml(product.slug)}">${cardActionMarkup(product)}</div>
+          </div>
+        </div>
+      </article>`;
+    }).join('');
+  }
   function renderFeatured() {
     const target = $('#featuredGrid');
     if (!target) return;
@@ -454,10 +586,11 @@
   function getMenuProducts() {
     return products.filter(p => p.is_visible && p.brand !== 'dulce' && !p.is_coming_soon).sort((a,b) => a.sort_order - b.sort_order);
   }
-  const QUICK_FILTER_LABELS = { 'descuento-hoy': '🏷️ Descuento de hoy', favoritos: '🔥 Favoritos', individual: '👤 1 persona', compartir: '👥 2+ personas', promo: '🍟 Con promo', economicos: '💸 Hasta $8', dulce: '🍫 Postres' };
+  const QUICK_FILTER_LABELS = { 'descuento-hoy': '🏷️ Descuento de hoy', 'happy-hour': '🍹 Happy Hour', favoritos: '🔥 Favoritos', individual: '👤 1 persona', compartir: '👥 2+ personas', promo: '🍟 Con promo', economicos: '💸 Hasta $8', dulce: '🍫 Postres' };
   function matchesQuickFilter(product, qf = activeQuickFilter) {
     if (!qf) return true;
-    if (qf === 'descuento-hoy') return productDailyDiscountPct(product) > 0;
+    if (qf === 'descuento-hoy') return dailyDiscountOnlyPct(product) > 0;
+    if (qf === 'happy-hour') return productHappyHourPct(product) > 0 || (happyHourState().enabled && (happyHourState().slugs || []).includes(product.slug));
     if (qf === 'favoritos') return Boolean(product.featured);
     if (qf === 'promo') return Boolean(ruleForProduct(product)) || productDailyDiscountPct(product) > 0;
     if (qf === 'individual') return productServesRange(product)[1] === 1;
@@ -540,7 +673,8 @@
   }
   function badgesMarkup(product, state) {
     const pct = productDailyDiscountPct(product);
-    const dealBadge = pct > 0 ? `<span class="product-badge product-badge--deal">🔥 HOY -${pct}%</span>` : '';
+    const kind = productDiscountKind(product);
+    const dealBadge = pct > 0 ? `<span class="product-badge product-badge--deal">${kind === 'happy-hour' ? `🍹 HAPPY HOUR -${pct}%` : `🔥 HOY -${pct}%`}</span>` : '';
     const status = state.label ? `<span class="product-badge ${state.type === 'out' ? 'product-badge--out' : state.type === 'soon' ? 'product-badge--soon' : 'product-badge--sunday'}">${escapeHtml(state.label)}</span>` : '';
     return `<div class="product-card__badges">${dealBadge || tagBadge(product)}${product.featured ? '<span class="product-badge">FAVORITO</span>' : '<span></span>'}${status}</div>`;
   }
@@ -551,8 +685,9 @@
     const [, maxP] = productServesRange(product);
     pills.push(`<span class="product-card__pill product-card__pill--serves" title="Rendimiento aproximado del platillo">${maxP >= 2 ? '👥' : '👤'} Comen: ${escapeHtml(serves)}</span>`);
     const dealPct = productDailyDiscountPct(product);
+    const kind = productDiscountKind(product);
     if (dealPct > 0) {
-      pills.push(`<span class="product-card__pill product-card__pill--deal">🔥 Descuento de hoy · Ahorras ${currencyUSD(productDailySaving(product))}</span>`);
+      pills.push(`<span class="product-card__pill product-card__pill--deal">${kind === 'happy-hour' ? '🍹 Happy Hour' : '🔥 Descuento de hoy'} · Ahorras ${currencyUSD(productDailySaving(product))}</span>`);
     }
     const promo = ruleForProduct(product);
     const promoProd = promo ? productFromCatalog(promo.add_slug) : null;
@@ -1857,11 +1992,24 @@
     await loadConfig();
     await loadProducts();
     loadCart();
-    renderDailyDiscount(); renderFeatured(); renderProducts(); renderDulceFeatured(); renderCart(); renderModes();
+    lastHappyHourActive = happyHourState().isActiveNow;
+    renderDailyDiscount(); renderHappyHour(); renderFeatured(); renderProducts(); renderDulceFeatured(); renderCart(); renderModes();
     renderFlyers(); renderTestimonials(); renderAnnouncements();
     $$('[data-price-of]').forEach(el => { const p = productFromCatalog(el.dataset.priceOf); if (p) el.textContent = currencyUSD(effectiveProductPrice(p)).replace('.00', ''); });
     updateScheduleNotice();
-    window.setInterval(updateScheduleNotice, 60 * 1000); // abre o cierra el botón de pedir justo a la hora
+    window.setInterval(() => {
+      updateScheduleNotice();
+      renderDailyDiscount();
+      renderHappyHour();
+      const nowActive = happyHourState().isActiveNow;
+      if (nowActive !== lastHappyHourActive) {
+        lastHappyHourActive = nowActive;
+        renderProducts();
+        renderCart();
+        $$('[data-price-of]').forEach(el => { const p = productFromCatalog(el.dataset.priceOf); if (p) el.textContent = currencyUSD(effectiveProductPrice(p)).replace('.00', ''); });
+        showToast(nowActive ? '🍹 ¡Empezó el Happy Hour en Cochi! Precios con descuento activados.' : 'El horario de Happy Hour terminó por hoy.');
+      }
+    }, 30 * 1000); // activa o cierra el Happy Hour y el horario justo al minuto exacto
     await introDone;
     setupReveal();
     setupFab();

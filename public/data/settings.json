@@ -66,6 +66,23 @@
       "costilla-medio-kilo-sola"
     ]
   },
+  "happyHour": {
+    "enabled": true,
+    "badge": "🍹 HAPPY HOUR COCHI · DESCUENTO POR HORA",
+    "title": "Happy Hour en Cochi",
+    "subtitle": "Se activa automáticamente al llegar la hora programada. ¡Aprovecha el descuento especial durante este horario!",
+    "percent": 20,
+    "from": "17:00",
+    "to": "23:30",
+    "days": [4, 5, 6, 0],
+    "showTeaser": true,
+    "slugs": [
+      "shawarma-mixto",
+      "tenders-alitas-combo",
+      "churrasco-pollo",
+      "papas-grandes"
+    ]
+  },
   "qrLinks": {
     "badge": "🔥 DARK KITCHEN · SABOR CON ACTITUD",
     "title": "EL ANTOJO TIENE NOMBRE",

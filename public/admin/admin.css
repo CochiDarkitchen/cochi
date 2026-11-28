@@ -516,4 +516,10 @@ body{background:var(--pos-bg)}
 .qr-admin-preview small{font-size:11px;color:#c9c1b1;word-break:break-all}
 .qr-admin-controls{display:grid;gap:14px}
 
+/* ---- Happy Hour Programado y Centro de Reportes de Ventas (Excel / PDF) ---- */
+.card--happy{border:1.5px solid #e5b84b;background:linear-gradient(180deg,#fffcf2 0%,#ffffff 100%)}
+.card--sales-report{border:1.5px solid #94a3b8;background:linear-gradient(180deg,#f8fafc 0%,#ffffff 100%)}
+.rep-dishes{font-size:12px;line-height:1.45;font-weight:600;color:var(--ink)}
+
+
 

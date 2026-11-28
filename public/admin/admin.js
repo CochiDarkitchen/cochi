@@ -78,7 +78,74 @@
     setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 500);
   }
   const csvNumber = n => (Number(n) || 0).toFixed(2).replace('.', ',');
-  let customerExportFilter = 'all';
+  let customerExportFilter = 'all', salesReportPeriod = 'hoy', salesReportStatus = 'validas';
+  function caracasDayString(value) {
+    if (!value) return '';
+    try { return new Date(value).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }); } catch { return ''; }
+  }
+  function salesReportRange(period = salesReportPeriod) {
+    const t = today();
+    const now = new Date();
+    const wk = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Caracas', weekday: 'short' }).format(now);
+    const dayIdx = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wk);
+    // Viernes a Domingo del fin de semana activo (o el último fin de semana si hoy es lunes a jueves)
+    const friOffset = dayIdx === 5 ? 0 : dayIdx === 6 ? -1 : dayIdx === 0 ? -2 : -(dayIdx + 2);
+    const shiftDate = offset => new Date(now.getTime() + offset * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+    const friDate = shiftDate(friOffset);
+    const sunDate = shiftDate(dayIdx >= 1 && dayIdx <= 4 ? (7 - dayIdx) : (friOffset + 2));
+    const monthPrefix = t.slice(0, 7);
+    const monthName = new Intl.DateTimeFormat('es-VE', { timeZone: 'America/Caracas', month: 'long', year: 'numeric' }).format(now);
+    if (period === 'hoy') return { id: 'hoy', label: `Ventas del día de hoy (${t})`, match: o => caracasDayString(o.createdAt) === t };
+    if (period === 'finde') return { id: 'finde', label: `Ventas de este fin de semana (${friDate} al ${sunDate})`, match: o => { const d = caracasDayString(o.createdAt); return d >= friDate && d <= sunDate; } };
+    if (period === 'mes') return { id: 'mes', label: `Ventas de este mes (${monthName})`, match: o => caracasDayString(o.createdAt).startsWith(monthPrefix) };
+    if (period === '7dias') return { id: '7dias', label: 'Ventas de los últimos 7 días', match: o => o.createdAt && (Date.now() - new Date(o.createdAt).getTime() <= 7 * 86400000) };
+    return { id: 'todo', label: 'Todo el historial de ventas', match: () => true };
+  }
+  function salesReportOrders() {
+    const range = salesReportRange(salesReportPeriod);
+    return orders.filter(o => {
+      if (!o || !range.match(o)) return false;
+      if (salesReportStatus === 'confirmadas') return isConfirmed(o);
+      if (salesReportStatus === 'validas') return !isCancelled(o);
+      return true;
+    });
+  }
+  function formatOrderDishes(order, separator = ' · ') {
+    return (order.items || []).map(it => {
+      const opts = (it.options || []).map(o => `${o.groupName}: ${o.choiceLabel}${Number(o.quantity) > 1 ? ` x${o.quantity}` : ''}`).join(', ');
+      const note = it.note ? ` [Nota: ${it.note}]` : '';
+      const lineAmt = moneyText(it.lineTotal ?? (Number(it.unitPrice || 0) * Number(it.quantity || 1)));
+      return `${it.quantity}x ${it.name}${opts ? ` (${opts})` : ''}${note} (${lineAmt})`;
+    }).join(separator);
+  }
+  function orderModalityLabel(order) {
+    const base = order.mode === 'pickup' ? 'Para llevar / Retiro en local' : 'Delivery a domicilio';
+    const res = order.isReservation && order.reservationDay ? ` · Reserva: ${order.reservationDay}${order.reservationTime ? ` ${order.reservationTime}` : ''}` : '';
+    return base + res;
+  }
+  function orderFulfillmentLabel(order) {
+    const st = stageOf(order);
+    if (st === 'delivered') return order.mode === 'pickup' ? '✓ Retirado por el cliente' : '✓ Entregado en destino';
+    if (st === 'ready') return order.mode === 'pickup' ? '¡Listo para retirar!' : '¡Orden lista · En camino!';
+    if (st === 'preparing') return 'En preparación';
+    if (st === 'confirmed') return 'Confirmado';
+    if (st === 'cancelled') return 'Cancelado';
+    return 'Pendiente por confirmar';
+  }
+  function adminHappyHourStatus(hh) {
+    if (!hh || hh.enabled === false) return { active: false, label: '⚪ Apagado manualmente', cls: 'chip--off' };
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Caracas', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+    const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
+    const nowMin = Number(p.hour) * 60 + Number(p.minute);
+    const toMin = s => { const [h, m] = String(s || '00:00').split(':').map(Number); return h * 60 + m; };
+    const fromM = toMin(hh.from || '17:00'), toM = toMin(hh.to === '23:59' ? '24:00' : (hh.to || '23:30'));
+    const days = Array.isArray(hh.days) ? hh.days : [];
+    const isDay = !days.length || days.includes(day);
+    const isPrevDay = !days.length || days.includes((day + 6) % 7);
+    const active = fromM < toM ? (isDay && nowMin >= fromM && nowMin < toM) : ((isDay && nowMin >= fromM) || (isPrevDay && nowMin < toM));
+    if (active) return { active: true, label: `🟢 ACTIVO AHORA (${hh.from} a ${hh.to})`, cls: 'chip--on' };
+    return { active: false, label: `⏰ Programado: se activará solo a las ${hh.from || '17:00'}`, cls: 'chip--soon' };
+  }
   // Une la base de clientes con todos los pedidos históricos para que no falte ningún teléfono ni persona que haya pedido.
   function allDatabaseCustomers() {
     const byPhone = new Map();
@@ -570,6 +637,51 @@
           <div class="checks checks--deals">${dealChecks}</div>
         </div>
       </section>`;
+      const hh = data.settings.happyHour ||= { enabled: true, badge: '🍹 HAPPY HOUR COCHI · DESCUENTO POR HORA', title: 'Happy Hour en Cochi', subtitle: 'Se activa automáticamente al llegar la hora programada. ¡Aprovecha el descuento especial durante este horario!', percent: 20, from: '17:00', to: '23:30', days: [4, 5, 6, 0], showTeaser: true, slugs: ['shawarma-mixto', 'tenders-alitas-combo', 'churrasco-pollo', 'papas-grandes'] };
+      const hhPct = Math.max(1, Math.min(90, Number(hh.percent) || 20));
+      const hhSlugs = Array.isArray(hh.slugs) ? hh.slugs : [];
+      const hhDays = Array.isArray(hh.days) ? hh.days : [4, 5, 6, 0];
+      const hhState = adminHappyHourStatus(hh);
+      const hhChecks = eligibleProducts.map(p => {
+        const on = hhSlugs.includes(p.slug);
+        const hhPrice = Math.round(Number(p.price_usd || 0) * (100 - hhPct)) / 100;
+        return `<label class="chk chk--deal${on ? ' is-on' : ''}"><input type="checkbox" data-act-change="happyHourSlug" value="${esc(p.slug)}" ${on ? 'checked' : ''}><span><strong>${esc(p.name)}</strong><small>$${money(p.price_usd)} → <b>Happy Hour $${money(hhPrice)} (-${hhPct}%)</b></small></span></label>`;
+      }).join('');
+      const happyHourCard = `<section class="card card--happy">
+        <div class="section-head">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <h2>🍹 Happy Hour (Activación automática por horario)</h2>
+              <span class="chip ${hhState.cls}">${esc(hhState.label)}</span>
+            </div>
+            <p class="card__intro">Configura la hora de inicio, la hora de cierre y los días. Cuando el interruptor esté encendido, <strong>el descuento se activará y desactivará automáticamente en el menú apenas el reloj llegue a la hora indicada</strong>.</p>
+          </div>
+          ${sw('settings.happyHour.enabled', hh.enabled !== false, 'Happy Hour habilitado')}
+        </div>
+        <div class="row2">
+          ${field('A partir de qué hora se activa solo', 'settings.happyHour.from', hh.from || '17:00', 'type="time" data-after="rerender"', 'Hora de Caracas en que inicia automáticamente.')}
+          ${field('Hasta qué hora dura el descuento', 'settings.happyHour.to', hh.to || '23:30', 'type="time" data-after="rerender"', 'Al llegar esta hora vuelve al precio normal.')}
+        </div>
+        <div class="row2">
+          ${field('Descuento durante el Happy Hour (%)', 'settings.happyHour.percent', hhPct, 'type="number" data-t="n" min="1" max="90" step="1" data-after="rerender"', 'Porcentaje que se descuenta en esa franja horaria.')}
+          ${field('Etiqueta superior (badge)', 'settings.happyHour.badge', hh.badge || '🍹 HAPPY HOUR COCHI · DESCUENTO POR HORA', 'maxlength="50"')}
+        </div>
+        <div class="row2">
+          ${field('Título del apartado', 'settings.happyHour.title', hh.title || 'Happy Hour en Cochi', 'maxlength="80"')}
+          ${field('Descripción para el cliente', 'settings.happyHour.subtitle', hh.subtitle || '', 'maxlength="220"')}
+        </div>
+        <div class="field">
+          <span>Días en que se activa el Happy Hour (sin marcar = todos los días)</span>
+          <div class="checks">${['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'].map((d, day) => `<label class="chk"><input type="checkbox" data-act-change="happyHourDay" value="${day}" ${hhDays.includes(day) ? 'checked' : ''}>${d}</label>`).join('')}</div>
+        </div>
+        <div class="prow__bar">
+          ${sw('settings.happyHour.showTeaser', hh.showTeaser !== false, 'Mostrar cuenta regresiva en el menú antes de que llegue la hora de inicio')}
+        </div>
+        <div class="field">
+          <span>Platos incluidos en el Happy Hour (${hhSlugs.length} seleccionados)</span>
+          <div class="checks checks--deals">${hhChecks}</div>
+        </div>
+      </section>`;
       const rules = data.upsells.map((u, i) => {
         const p = data.products.find(x => x.slug === u.add_slug), saving = p ? Math.max(0, p.price_usd - u.price_usd) : 0;
         return `<article class="item"><div class="item__fields">${field('Título', `upsells.${i}.title`, u.title, 'maxlength="60"')}
@@ -583,7 +695,7 @@
         <div class="item__bar">${sw(`upsells.${i}.active`, u.active !== false, 'Activa')}<button type="button" class="btn btn--danger" data-act="delRule" data-i="${i}">Eliminar</button></div></article>`;
       }).join('');
       const ann = data.announcements.map((a, i) => `<div class="row-inline"><label class="field"><span class="sr-only">Aviso ${i + 1}</span><input data-b="announcements.${i}" value="${esc(a)}" maxlength="60"></label><button type="button" class="btn btn--danger" data-act="delAnn" data-i="${i}" aria-label="Quitar aviso">Quitar</button></div>`).join('');
-      return `${dailyDiscountCard}<section class="card"><h2>Sugerencias al pedir</h2><p class="card__intro">Ofertas que aparecen al elegir un producto y en el pedido, por ejemplo: papas por $1 con cada shawarma. El ahorro se calcula solo.</p><button type="button" class="btn btn--red" data-act="addRule">Agregar sugerencia</button></section>${rules}
+      return `${dailyDiscountCard}${happyHourCard}<section class="card"><h2>Sugerencias al pedir</h2><p class="card__intro">Ofertas que aparecen al elegir un producto y en el pedido, por ejemplo: papas por $1 con cada shawarma. El ahorro se calcula solo.</p><button type="button" class="btn btn--red" data-act="addRule">Agregar sugerencia</button></section>${rules}
         <section class="card"><h2>Avisos de la barra roja</h2><p class="card__intro">Frases que giran en la franja superior del sitio. Máximo 8.</p>${ann}<button type="button" class="btn btn--small" data-act="addAnn" ${data.announcements.length >= 8 ? 'disabled' : ''}>Agregar aviso</button></section>`;
     },
     inicio() {
@@ -615,7 +727,7 @@
       const pendingList = pending.slice(0, 6).map(o => `<div class="mini-order-row"><button type="button" class="mini-order" data-act="selectAndGoOrder" data-order-id="${esc(o.id)}"><span class="mini-order__id">${esc(o.id)}</span><span class="mini-order__who">${esc(o.name)} · ${o.mode === 'pickup' ? 'Retiro' : 'Delivery'}${o.sector ? ` · ${esc(o.sector)}` : ''}</span><strong>${moneyText(o.total)}</strong><small>${esc(timeAgo(o.createdAt))}</small></button><button type="button" class="btn btn--ready btn--small" data-act="markOrderReady" data-order-id="${esc(o.id)}" title="Marcar orden como lista para que deje de estar pendiente">✓ ¡Orden lista!</button></div>`).join('');
       return `<section class="card status-card status-card--${state.kind}"><div class="status-card__main"><span class="status-card__dot" aria-hidden="true"></span><div><small>${greeting}, equipo Cochi · ${esc(longDate)}</small><h2>${esc(state.title)}</h2><p>${esc(state.detail)}</p></div></div><button type="button" class="btn ${s.ordersPaused ? 'btn--red' : 'btn--light'}" data-act="togglePause">${s.ordersPaused ? 'Reanudar pedidos' : 'Pausar pedidos ahora'}</button></section>
         ${opsHtml}
-        <section class="card"><div class="section-head"><div><h2>Hoy en Cochi</h2><p class="card__intro">Resumen del día con la hora de Caracas.</p></div><button type="button" class="btn btn--small" data-act="goTab" data-goto="comandas">Ir a comandas</button></div>
+        <section class="card"><div class="section-head"><div><h2>Hoy en Cochi</h2><p class="card__intro">Resumen del día con la hora de Caracas.</p></div><div class="head-actions"><button type="button" class="btn btn--small" data-act="goTab" data-goto="estadisticas">📊 Reporte de ventas (PDF / Excel)</button><button type="button" class="btn btn--small" data-act="goTab" data-goto="comandas">Ir a comandas</button></div></div>
         <div class="metric-grid metric-grid--4"><div class="metric${pending.length ? ' metric--alert' : ''}"><strong>${pending.length}</strong><span>Por confirmar</span></div><div class="metric"><strong>${inProgress.length}</strong><span>En curso</span></div><div class="metric"><strong>${todayOrders.length}</strong><span>Pedidos de hoy</span></div><div class="metric"><strong>${moneyText(soldToday)}</strong><span>Confirmado hoy</span></div></div>
         ${pending.length ? `<h3 class="subheading">Esperan tu confirmación</h3><div class="mini-orders">${pendingList}</div>` : '<p class="empty-ok">Todo al día: no hay pedidos esperando confirmación.</p>'}
         <p class="muted live-note"><span class="live-dot" aria-hidden="true"></span> Se actualiza sola cada 30 segundos y suena un aviso con cada pedido nuevo. <button type="button" class="linkbtn" data-act="toggleSound">${soundOn ? 'Apagar sonido' : 'Encender sonido'}</button></p></section>
@@ -639,7 +751,7 @@
       const soldToday = todayOrders.filter(isConfirmed).reduce((sum, o) => sum + (Number(o.finalTotalUSD) || 0), 0);
       const filterBar = FILTERS.map(([id, label]) => { const n = id === 'pending' ? count('pending') : id === 'encurso' ? count('confirmed') + count('preparing') : id === 'ready' ? count('ready') : 0; return `<button type="button" class="fchip${orderFilter === id ? ' is-on' : ''}" data-act="orderFilter" data-filter="${id}" aria-pressed="${orderFilter === id}">${label}${n ? ` <b>${n}</b>` : ''}</button>`; }).join('');
       const cards = list.slice(0, ordersLimit).map(orderCard).join('');
-      return `<section class="card"><div class="section-head"><div><h2>Comandas y pedidos</h2><p class="card__intro">Cada pedido llega como <strong>por confirmar</strong>. Puedes pulsar <strong>✓ ¡Orden lista!</strong> directamente en cualquier comanda para que deje de estar pendiente y pase a lista de inmediato, o confirmar su delivery e imprimir el ticket de 58 mm.</p></div><div class="head-actions"><button type="button" class="btn btn--small" data-act="toggleCompactOrders" aria-pressed="${compactOrders}">${compactOrders ? 'Vista detallada' : 'Vista compacta'}</button><button type="button" class="btn btn--small" data-act="refreshOrders">Actualizar</button><button type="button" class="btn btn--small" data-act="exportOrders">Descargar para Excel</button></div></div>
+      return `<section class="card"><div class="section-head"><div><h2>Comandas y pedidos</h2><p class="card__intro">Cada pedido llega como <strong>por confirmar</strong>. Puedes pulsar <strong>✓ ¡Orden lista!</strong> directamente en cualquier comanda para que deje de estar pendiente y pase a lista de inmediato, o confirmar su delivery e imprimir el ticket de 58 mm.</p></div><div class="head-actions"><button type="button" class="btn btn--small" data-act="toggleCompactOrders" aria-pressed="${compactOrders}">${compactOrders ? 'Vista detallada' : 'Vista compacta'}</button><button type="button" class="btn btn--small" data-act="refreshOrders">Actualizar</button><button type="button" class="btn btn--small" data-act="goTab" data-goto="estadisticas">📊 Reportes (Hoy / Finde / Mes)</button><button type="button" class="btn btn--small" data-act="exportOrders">Descargar para Excel</button></div></div>
         <div class="metric-grid metric-grid--4"><div class="metric${count('pending') ? ' metric--alert' : ''}"><strong>${count('pending')}</strong><span>Por confirmar</span></div><div class="metric"><strong>${count('confirmed') + count('preparing')}</strong><span>En preparación</span></div><div class="metric metric--ready"><strong>${count('ready')}</strong><span>¡Órdenes listas!</span></div><div class="metric"><strong>${moneyText(soldToday)}</strong><span>Confirmado hoy</span></div></div>
         <div class="filters" role="group" aria-label="Filtrar comandas">${filterBar}</div>
         <div class="toolbar"><input type="search" id="orderSearch" placeholder="Buscar cliente, teléfono, sector o número..." value="${esc(orderQuery)}" aria-label="Buscar comandas"><label class="chk chk--pill"><input type="checkbox" id="ordersToday" ${ordersToday ? 'checked' : ''}> Solo hoy</label></div>
@@ -647,6 +759,70 @@
         ${cards ? `<div class="pos-orders-layout"><div class="orders-list${compactOrders ? ' orders-list--compact' : ''}">${cards}</div>${activeOrder ? renderOrderInvoicePanel(activeOrder) : ''}</div>` : `<section class="card"><p class="muted">${orders.length ? 'No hay comandas con este filtro.' : 'Todavía no hay pedidos. Cuando un cliente envíe su solicitud a WhatsApp, aparecerá aquí.'}</p></section>`}${list.length > ordersLimit ? `<button type="button" class="btn btn--small" data-act="loadMoreOrders">Mostrar ${Math.min(50, list.length - ordersLimit)} pedidos más</button>` : ''}`;
     },
     estadisticas() {
+      const repRange = salesReportRange(salesReportPeriod);
+      const repList = salesReportOrders();
+      const repProductsSum = repList.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+      const repDeliverySum = repList.reduce((sum, o) => sum + (Number(o.deliveryFeeUSD) || 0), 0);
+      const repGrandUsd = repList.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const repGrandBs = repList.reduce((sum, o) => {
+        const amt = Number(o.finalTotalUSD ?? o.total) || 0;
+        return sum + amt * orderRate(o);
+      }, 0);
+      const repUnits = repList.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
+      const repPickup = repList.filter(o => o.mode === 'pickup').length;
+      const repDelivery = repList.length - repPickup;
+      const PERIOD_BTNS = [
+        ['hoy', '📅 Ventas de Hoy'],
+        ['finde', '🔥 Este Fin de Semana'],
+        ['mes', '🗓️ Este Mes'],
+        ['7dias', 'Últimos 7 días'],
+        ['todo', 'Todo el historial']
+      ].map(([id, lbl]) => `<button type="button" class="fchip${salesReportPeriod === id ? ' is-on' : ''}" data-act="setSalesReportPeriod" data-period="${id}" aria-pressed="${salesReportPeriod === id}">${lbl}</button>`).join('');
+      const repRowsHtml = repList.slice(0, 25).map((o, idx) => {
+        const paidUsd = Number(o.finalTotalUSD ?? o.total) || 0;
+        const rate = orderRate(o);
+        const paidBs = rate > 0 ? `Bs. ${fmtBs(paidUsd * rate)}` : '—';
+        return `<tr>
+          <td><strong>${esc(o.id)}</strong><br><small class="muted">${esc(dateTime(o.createdAt))}</small></td>
+          <td><strong>${esc(o.name)}</strong><br><small><code>+${esc(waPhone(o.phone))}</code>${o.sector ? ` · ${esc(o.sector)}` : ''}</small></td>
+          <td><strong>${esc(o.mode === 'pickup' ? 'Para llevar / Retiro' : 'Delivery a domicilio')}</strong><br><small class="muted">${esc(orderFulfillmentLabel(o))}${o.isReservation && o.reservationDay ? ` · Reserva: ${o.reservationDay}` : ''}</small></td>
+          <td><div class="rep-dishes">${esc(formatOrderDishes(o, ' | ')) || 'Sin detalle'}</div>${o.notes ? `<small class="muted">Nota: ${esc(o.notes)}</small>` : ''}</td>
+          <td style="text-align:right;white-space:nowrap"><strong>${moneyText(paidUsd)}</strong><br><small class="muted">${o.mode === 'pickup' ? 'Sin delivery' : (hasTotal(o) ? `Deliv: ${moneyText(o.deliveryFeeUSD)}` : 'Deliv. por conf.')}</small><br><small>${esc(paidBs)}</small></td>
+        </tr>`;
+      }).join('');
+      const salesReportHub = `<section class="card card--sales-report">
+        <div class="section-head">
+          <div>
+            <h2>📊 Reporte y Cierre de Ventas (Excel y PDF)</h2>
+            <p class="card__intro">Saca el reporte detallado de las ventas del <strong>día de hoy</strong>, de <strong>este fin de semana</strong> o de <strong>este mes</strong> con todo lo que pidieron, cliente, teléfono, si fue para llevar/retiró o delivery y el monto pagado.</p>
+          </div>
+          <span class="chip chip--on">${repList.length} venta(s) en el período</span>
+        </div>
+        <div class="filters" role="group" aria-label="Elegir período del reporte de ventas">${PERIOD_BTNS}</div>
+        <div class="export-controls">
+          <div class="row2" style="align-items:end">
+            <label class="field">Período seleccionado: <strong>${esc(repRange.label)}</strong>
+              <select id="salesReportStatusSelect">
+                <option value="validas" ${salesReportStatus === 'validas' ? 'selected' : ''}>Todas las ventas válidas (Confirmadas, Listas, Entregadas y Pendientes)</option>
+                <option value="confirmadas" ${salesReportStatus === 'confirmadas' ? 'selected' : ''}>Solo ventas con total confirmado / cobrado</option>
+                <option value="todas" ${salesReportStatus === 'todas' ? 'selected' : ''}>Incluir también pedidos cancelados</option>
+              </select>
+            </label>
+            <div class="export-btns">
+              <button type="button" class="btn btn--red" data-act="exportSalesExcel">📊 Exportar Ventas a Excel (.xls)</button>
+              <button type="button" class="btn btn--ready" data-act="exportSalesPdf">📄 Exportar Ventas a PDF</button>
+              <button type="button" class="btn btn--small" data-act="exportSalesCsv">🗄️ Descargar CSV</button>
+            </div>
+          </div>
+        </div>
+        <div class="metric-grid metric-grid--4">
+          <div class="metric"><strong>${repList.length}</strong><span>Pedidos (${repDelivery} Deliv. / ${repPickup} Retiro)</span></div>
+          <div class="metric"><strong>${repUnits} uds.</strong><span>Platos vendidos</span></div>
+          <div class="metric"><strong>${moneyText(repProductsSum)}</strong><span>Ventas en productos</span></div>
+          <div class="metric metric--ready"><strong>${moneyText(repGrandUsd)}</strong><span>Total pagado (${repGrandBs > 0 ? `Bs. ${fmtBs(repGrandBs)}` : 'USD'})</span></div>
+        </div>
+        ${repList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>Comanda / Fecha</th><th>Cliente / Teléfono</th><th>Modalidad (Para llevar / Delivery)</th><th>Todo lo que pidió</th><th style="text-align:right">Lo que pagó</th></tr></thead><tbody>${repRowsHtml}</tbody></table>${repList.length > 25 ? `<p class="muted" style="margin:8px 0 0">Mostrando las primeras 25 de ${repList.length} ventas. Al exportar a PDF o Excel se incluyen las ${repList.length} ventas completas con sus totales.</p>` : ''}</div>` : `<p class="muted">No hay ventas registradas en <strong>${esc(repRange.label)}</strong> con este filtro.</p>`}
+      </section>`;
       const cutoff = statsPeriod === 'all' ? 0 : Date.now() - Number(statsPeriod) * 86400000;
       const filtered = orders.filter(o => !cutoff || new Date(o.createdAt).getTime() >= cutoff);
       const confirmed = filtered.filter(isConfirmed);
@@ -692,7 +868,7 @@
       const deliveryCount = activeOrders.filter(o => o.mode !== 'pickup').length;
       const pickupCount = activeOrders.length - deliveryCount;
       const convRate = filtered.length ? Math.round(confirmed.length / filtered.length * 100) : 0;
-      return `<section class="card"><div class="section-head"><div><h2>Estadísticas de Cochi</h2><p class="card__intro">Comportamiento de los pedidos registrados. Horas y días calculados con la hora de Caracas.</p></div><label class="field period-field">Período<select id="statsPeriod"><option value="7" ${statsPeriod==='7'?'selected':''}>Últimos 7 días</option><option value="30" ${statsPeriod==='30'?'selected':''}>Últimos 30 días</option><option value="90" ${statsPeriod==='90'?'selected':''}>Últimos 90 días</option><option value="all" ${statsPeriod==='all'?'selected':''}>Todo el historial</option></select></label></div><div class="metric-grid"><div class="metric"><strong>${filtered.length}</strong><span>Pedidos recibidos</span></div><div class="metric"><strong>${confirmed.length} <small class="muted">(${convRate}%)</small></strong><span>Comandas confirmadas</span></div><div class="metric"><strong>${moneyText(revenue)}</strong><span>Monto confirmado</span></div><div class="metric"><strong>${moneyText(avg)}</strong><span>Promedio por comanda</span></div></div><p class="muted">${pending} pedido(s) aún pendiente(s) de confirmar${cancelledCount ? ` · ${cancelledCount} cancelado(s), que no se suman` : ''} · Modalidad: <strong>${deliveryCount} Delivery</strong> / <strong>${pickupCount} Retiro</strong>. El monto mostrado corresponde a precios confirmados por el equipo; no significa necesariamente que el depósito ya fue recibido.</p></section><section class="card"><h2>Ventas confirmadas por día</h2><p class="card__intro">Últimos 14 días (montos confirmados con delivery).</p>${vchartHtml}${barList(lastDays, v => moneyText(v))}</section><section class="card"><h2>Productos más pedidos</h2><p class="card__intro">Ranking por unidades solicitadas; incluye pedidos pendientes y confirmados.</p>${topProducts.length ? barList(topProducts.map(([name,v])=>[name,v.qty]), v=>`${v} uds.`) : '<p class="muted">Aún no hay datos suficientes.</p>'}${bestProduct ? `<p class="preview">El producto con más unidades en este período es <strong>${esc(bestProduct[0])}</strong> (${bestProduct[1].qty} unidades).</p>` : ''}</section><section class="card"><h2>¿Cuándo piden?</h2><p class="card__intro">Distribución por día de la semana y hora de recepción del pedido.</p><h3 class="subheading">Días</h3>${barList(days, v=>`${v} pedidos`)}<h3 class="subheading">Horas</h3>${barList(hours, v=>`${v} pedidos`)}${bestDay ? `<p class="preview">Día con más actividad: <strong>${esc(bestDay[0])}</strong> (${bestDay[1]} pedidos).</p>` : ''}</section><section class="card"><h2>Franjas de actividad</h2>${windowMap.size ? barList([...windowMap.entries()], v=>`${v} pedidos`) : '<p class="muted">Todavía no hay pedidos registrados.</p>'}${bestPeriod ? `<p class="preview">Mayor movimiento: <strong>${esc(bestPeriod[0])}</strong>.</p>` : ''}</section>`;
+      return `${salesReportHub}<section class="card"><div class="section-head"><div><h2>Estadísticas de Cochi</h2><p class="card__intro">Comportamiento de los pedidos registrados. Horas y días calculados con la hora de Caracas.</p></div><label class="field period-field">Período<select id="statsPeriod"><option value="7" ${statsPeriod==='7'?'selected':''}>Últimos 7 días</option><option value="30" ${statsPeriod==='30'?'selected':''}>Últimos 30 días</option><option value="90" ${statsPeriod==='90'?'selected':''}>Últimos 90 días</option><option value="all" ${statsPeriod==='all'?'selected':''}>Todo el historial</option></select></label></div><div class="metric-grid"><div class="metric"><strong>${filtered.length}</strong><span>Pedidos recibidos</span></div><div class="metric"><strong>${confirmed.length} <small class="muted">(${convRate}%)</small></strong><span>Comandas confirmadas</span></div><div class="metric"><strong>${moneyText(revenue)}</strong><span>Monto confirmado</span></div><div class="metric"><strong>${moneyText(avg)}</strong><span>Promedio por comanda</span></div></div><p class="muted">${pending} pedido(s) aún pendiente(s) de confirmar${cancelledCount ? ` · ${cancelledCount} cancelado(s), que no se suman` : ''} · Modalidad: <strong>${deliveryCount} Delivery</strong> / <strong>${pickupCount} Retiro</strong>. El monto mostrado corresponde a precios confirmados por el equipo; no significa necesariamente que el depósito ya fue recibido.</p></section><section class="card"><h2>Ventas confirmadas por día</h2><p class="card__intro">Últimos 14 días (montos confirmados con delivery).</p>${vchartHtml}${barList(lastDays, v => moneyText(v))}</section><section class="card"><h2>Productos más pedidos</h2><p class="card__intro">Ranking por unidades solicitadas; incluye pedidos pendientes y confirmados.</p>${topProducts.length ? barList(topProducts.map(([name,v])=>[name,v.qty]), v=>`${v} uds.`) : '<p class="muted">Aún no hay datos suficientes.</p>'}${bestProduct ? `<p class="preview">El producto con más unidades en este período es <strong>${esc(bestProduct[0])}</strong> (${bestProduct[1].qty} unidades).</p>` : ''}</section><section class="card"><h2>¿Cuándo piden?</h2><p class="card__intro">Distribución por día de la semana y hora de recepción del pedido.</p><h3 class="subheading">Días</h3>${barList(days, v=>`${v} pedidos`)}<h3 class="subheading">Horas</h3>${barList(hours, v=>`${v} pedidos`)}${bestDay ? `<p class="preview">Día con más actividad: <strong>${esc(bestDay[0])}</strong> (${bestDay[1]} pedidos).</p>` : ''}</section><section class="card"><h2>Franjas de actividad</h2>${windowMap.size ? barList([...windowMap.entries()], v=>`${v} pedidos`) : '<p class="muted">Todavía no hay pedidos registrados.</p>'}${bestPeriod ? `<p class="preview">Mayor movimiento: <strong>${esc(bestPeriod[0])}</strong>.</p>` : ''}</section>`;
     },
     clientes() {
       const q = customerQuery.trim().toLowerCase();
@@ -1389,6 +1565,152 @@
       const win = window.open('', '_blank', 'width=720,height=820');
       if (!win) { toast('Permite las ventanas emergentes para abrir la tarjeta QR.', true); return; }
       win.document.open(); win.document.write(html); win.document.close();
+    },
+    setSalesReportPeriod(el) {
+      salesReportPeriod = el.dataset.period || 'hoy';
+      render();
+    },
+    exportSalesCsv() {
+      const range = salesReportRange(salesReportPeriod);
+      const list = salesReportOrders();
+      if (!list.length) { toast('No hay ventas en este período para exportar.', true); return; }
+      const rows = [['Nº Comanda', 'Fecha y Hora', 'Cliente', 'Teléfono', 'Modalidad (Para llevar / Retiro o Delivery)', 'Estado de Entrega / Retiro', 'Sector', 'Dirección', 'Todo lo que pidió (Detalle completo)', 'Cant. Unidades', 'Subtotal Productos USD', 'Descuento USD', 'Cupón', 'Delivery USD', 'Total Pagado USD', 'Total Pagado Bs.', 'Tasa BCV', 'Notas']];
+      list.forEach(o => {
+        const units = (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+        const paidUsd = Number(o.finalTotalUSD ?? o.total) || 0;
+        const rate = orderRate(o);
+        rows.push([
+          o.id, dateTime(o.createdAt), o.name, `+${waPhone(o.phone)}`, orderModalityLabel(o), orderFulfillmentLabel(o),
+          o.sector || '', o.address || '', formatOrderDishes(o, ' | '), units,
+          csvNumber(o.productsTotal ?? o.total), csvNumber(o.discount || 0), o.couponCode || '',
+          o.mode === 'pickup' ? '0,00' : (hasTotal(o) ? csvNumber(o.deliveryFeeUSD) : 'Por confirmar'),
+          csvNumber(paidUsd), rate > 0 ? csvNumber(paidUsd * rate) : '', rate > 0 ? csvNumber(rate) : '', o.notes || ''
+        ]);
+      });
+      downloadCsv(`cochi-ventas-${salesReportPeriod}-${today()}.csv`, rows);
+      toast(`Reporte CSV descargado (${list.length} ventas · ${range.label}).`);
+    },
+    exportSalesExcel() {
+      const range = salesReportRange(salesReportPeriod);
+      const list = salesReportOrders();
+      if (!list.length) { toast('No hay ventas en este período para exportar a Excel.', true); return; }
+      const totalUnits = list.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
+      const totalProducts = list.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+      const totalDelivery = list.reduce((sum, o) => sum + (Number(o.deliveryFeeUSD) || 0), 0);
+      const totalGrandUsd = list.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const totalGrandBs = list.reduce((sum, o) => sum + ((Number(o.finalTotalUSD ?? o.total) || 0) * orderRate(o)), 0);
+      const pickupCount = list.filter(o => o.mode === 'pickup').length;
+      const deliveryCount = list.length - pickupCount;
+      const trs = list.map((o, idx) => {
+        const units = (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+        const paidUsd = Number(o.finalTotalUSD ?? o.total) || 0;
+        const rate = orderRate(o);
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td><strong>${esc(o.id)}</strong></td>
+          <td>${esc(dateTime(o.createdAt))}</td>
+          <td>${esc(o.name)}</td>
+          <td style="mso-number-format:'\\@'">+${esc(waPhone(o.phone))}</td>
+          <td><strong>${esc(orderModalityLabel(o))}</strong></td>
+          <td>${esc(orderFulfillmentLabel(o))}</td>
+          <td>${esc(o.sector || '')}</td>
+          <td>${esc(o.address || '')}</td>
+          <td>${esc(formatOrderDishes(o, ' | '))}</td>
+          <td style="text-align:center">${units}</td>
+          <td style="text-align:right">${money(o.productsTotal ?? o.total)}</td>
+          <td style="text-align:right">${money(o.discount || 0)}</td>
+          <td style="text-align:right">${o.mode === 'pickup' ? '0.00' : (hasTotal(o) ? money(o.deliveryFeeUSD) : '0.00')}</td>
+          <td style="text-align:right"><strong>${money(paidUsd)}</strong></td>
+          <td style="text-align:right">${rate > 0 ? fmtBs(paidUsd * rate) : ''}</td>
+          <td>${esc(o.notes || '')}</td>
+        </tr>`;
+      }).join('');
+      const html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px}th{background:#eb140c;color:#ffffff;font-weight:bold;padding:8px;border:1px solid #cccccc}td{padding:6px 8px;border:1px solid #dddddd}.tot td{background:#181614;color:#ffffff;font-weight:bold}</style></head><body>
+        <h2>COCHI DARK KITCHEN · REPORTE DE VENTAS</h2>
+        <p><strong>Período:</strong> ${esc(range.label)} · <strong>Total Pedidos:</strong> ${list.length} (${deliveryCount} Delivery / ${pickupCount} Para llevar o Retiro) · <strong>Unidades vendidas:</strong> ${totalUnits} · <strong>Total Pagado USD:</strong> $${money(totalGrandUsd)} (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''})</p>
+        <table><thead><tr><th>#</th><th>Nº Comanda</th><th>Fecha y Hora</th><th>Cliente</th><th>Teléfono (+58)</th><th>Modalidad (Para llevar / Retiro o Delivery)</th><th>Estado (Retiró / Entregado)</th><th>Sector</th><th>Dirección</th><th>Todo lo que pidió (Platos y opciones)</th><th>Unidades</th><th>Productos (USD)</th><th>Descuento (USD)</th><th>Delivery (USD)</th><th>Total Pagado (USD)</th><th>Equivalente (Bs.)</th><th>Notas</th></tr></thead>
+        <tbody>${trs}<tr class="tot"><td colspan="10">TOTALES DEL PERÍODO (${esc(range.label)})</td><td style="text-align:center">${totalUnits}</td><td style="text-align:right">$${money(totalProducts)}</td><td></td><td style="text-align:right">$${money(totalDelivery)}</td><td style="text-align:right">$${money(totalGrandUsd)}</td><td style="text-align:right">${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''}</td><td></td></tr></tbody></table>
+      </body></html>`;
+      const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' });
+      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `cochi-reporte-ventas-${salesReportPeriod}-${today()}.xls`;
+      document.body.appendChild(link); link.click();
+      setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 500);
+      toast(`Reporte Excel descargado (${list.length} ventas · ${range.label}).`);
+    },
+    exportSalesPdf() {
+      const range = salesReportRange(salesReportPeriod);
+      const list = salesReportOrders();
+      if (!list.length) { toast('No hay ventas en este período para exportar a PDF.', true); return; }
+      const totalUnits = list.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
+      const totalProducts = list.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+      const totalDelivery = list.reduce((sum, o) => sum + (Number(o.deliveryFeeUSD) || 0), 0);
+      const totalGrandUsd = list.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const totalGrandBs = list.reduce((sum, o) => sum + ((Number(o.finalTotalUSD ?? o.total) || 0) * orderRate(o)), 0);
+      const pickupCount = list.filter(o => o.mode === 'pickup').length;
+      const deliveryCount = list.length - pickupCount;
+      const dishSummaryMap = new Map();
+      list.forEach(o => (o.items || []).forEach(it => {
+        const cur = dishSummaryMap.get(it.name) || { qty: 0, usd: 0 };
+        cur.qty += Number(it.quantity) || 0;
+        cur.usd += Number(it.lineTotal ?? (Number(it.unitPrice || 0) * Number(it.quantity || 1))) || 0;
+        dishSummaryMap.set(it.name, cur);
+      }));
+      const dishRows = [...dishSummaryMap.entries()].sort((a, b) => b[1].qty - a[1].qty).map(([name, v]) => `<tr><td>${esc(name)}</td><td style="text-align:center"><strong>${v.qty}</strong></td><td style="text-align:right">${moneyText(v.usd)}</td></tr>`).join('');
+      const rowsHtml = list.map((o, idx) => {
+        const paidUsd = Number(o.finalTotalUSD ?? o.total) || 0;
+        const rate = orderRate(o);
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td><strong>${esc(o.id)}</strong><br><small>${esc(dateTime(o.createdAt))}</small></td>
+          <td><strong>${esc(o.name)}</strong><br><small>+${esc(waPhone(o.phone))}</small>${o.sector ? `<br><small>${esc(o.sector)}${o.address ? ` · ${esc(o.address)}` : ''}</small>` : ''}</td>
+          <td><strong>${esc(orderModalityLabel(o))}</strong><br><small>${esc(orderFulfillmentLabel(o))}</small></td>
+          <td>${esc(formatOrderDishes(o, ' · '))}${o.notes ? `<br><small><em>Nota: ${esc(o.notes)}</em></small>` : ''}</td>
+          <td style="text-align:right;white-space:nowrap"><strong>${moneyText(paidUsd)}</strong><br><small>Prod: ${moneyText(o.total ?? o.productsTotal)}${o.mode === 'pickup' ? ' · Retiro $0' : ` · Deliv: ${hasTotal(o) ? moneyText(o.deliveryFeeUSD) : 'Por conf.'}`}</small>${rate > 0 ? `<br><small>Bs. ${fmtBs(paidUsd * rate)}</small>` : ''}</td>
+        </tr>`;
+      }).join('');
+      const pdfHtml = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reporte de Ventas · Cochi (${esc(range.label)})</title><style>
+        @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#181614;font-size:10.5px;line-height:1.38}
+        .toolbar{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#181614;color:#fff;border-radius:10px;margin-bottom:14px}
+        .toolbar button{background:#eb140c;color:#fff;border:0;padding:8px 18px;border-radius:99px;font-weight:800;cursor:pointer;font-size:12px}
+        .head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #eb140c;padding-bottom:9px;margin-bottom:12px}
+        .brand{font-size:22px;font-weight:900;color:#eb140c;letter-spacing:-.04em}
+        .sub{font-size:11px;color:#444;font-weight:700}
+        .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:14px}
+        .stat{padding:8px 10px;border:1px solid #ddd;border-radius:8px;background:#faf8f2}
+        .stat strong{display:block;font-size:15px;color:#181614}
+        .stat span{font-size:9.5px;color:#666;text-transform:uppercase;font-weight:700}
+        table{width:100%;border-collapse:collapse;margin-bottom:16px}
+        th{background:#181614;color:#fff;text-align:left;padding:6px 8px;font-size:9.5px;text-transform:uppercase;letter-spacing:.04em}
+        td{padding:6px 8px;border-bottom:1px solid #e2ddd2;vertical-align:top}
+        tr:nth-child(even) td{background:#fcfbf8}
+        .tot td{background:#181614!important;color:#fff;font-weight:700}
+        small{color:#555;font-size:9.5px}
+        h3{margin:12px 0 6px;font-size:13px;text-transform:uppercase;color:#eb140c}
+        @media print{.toolbar{display:none}}
+      </style></head><body>
+        <div class="toolbar"><span>📄 Reporte de Ventas listo para guardar en PDF (${esc(range.label)} · ${list.length} pedidos)</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
+        <header class="head">
+          <div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DETALLADO DE VENTAS · ${esc(range.label.toUpperCase())}</div></div>
+          <div style="text-align:right"><div class="sub">Generado: ${esc(dateTime(new Date().toISOString()))}</div><div class="sub">${deliveryCount} Delivery · ${pickupCount} Para llevar / Retiro</div></div>
+        </header>
+        <section class="stats">
+          <div class="stat"><strong>${list.length}</strong><span>Total Pedidos (${deliveryCount} Deliv / ${pickupCount} Retiro)</span></div>
+          <div class="stat"><strong>${totalUnits} uds.</strong><span>Platos Vendidos</span></div>
+          <div class="stat"><strong>${moneyText(totalProducts)}</strong><span>Subtotal Productos</span></div>
+          <div class="stat"><strong>${moneyText(totalDelivery)}</strong><span>Total Delivery</span></div>
+          <div class="stat"><strong>${moneyText(totalGrandUsd)}</strong><span>Total Cobrado (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : 'USD'})</span></div>
+        </section>
+        <table>
+          <thead><tr><th>#</th><th>Comanda / Fecha</th><th>Cliente / Contacto</th><th>Modalidad (Para llevar / Retiro o Delivery)</th><th>Todo lo que pidió (Detalle completo)</th><th style="text-align:right">Lo que pagó</th></tr></thead>
+          <tbody>${rowsHtml}<tr class="tot"><td colspan="4">GRAN TOTAL DEL PERÍODO (${list.length} pedidos · ${totalUnits} unidades)</td><td>Productos: ${moneyText(totalProducts)} · Delivery: ${moneyText(totalDelivery)}</td><td style="text-align:right">${moneyText(totalGrandUsd)}${totalGrandBs > 0 ? `<br>Bs. ${fmtBs(totalGrandBs)}` : ''}</td></tr></tbody>
+        </table>
+        ${dishRows ? `<h3>Resumen de platos vendidos en este período</h3><table style="max-width:480px"><thead><tr><th>Plato</th><th style="text-align:center">Unidades</th><th style="text-align:right">Monto USD</th></tr></thead><tbody>${dishRows}</tbody></table>` : ''}
+        <script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script>
+      </body></html>`;
+      const win = window.open('', '_blank', 'width=1080,height=800');
+      if (!win) { toast('Permite las ventanas emergentes para abrir y guardar el reporte PDF.', true); return; }
+      win.document.open(); win.document.write(pdfHtml); win.document.close();
+      toast('Reporte de ventas en PDF abierto. Elige "Guardar como PDF" en la ventana de impresión.');
     }
   };
   const AFTER = {
@@ -1407,6 +1729,20 @@
       const set = new Set(Array.isArray(dd.slugs) ? dd.slugs : []);
       if (el.checked) set.add(el.value); else set.delete(el.value);
       dd.slugs = [...set];
+      markDirty(); render();
+    },
+    happyHourSlug(el) {
+      const hh = data.settings.happyHour ||= { enabled: true, badge: '🍹 HAPPY HOUR COCHI · DESCUENTO POR HORA', title: 'Happy Hour en Cochi', subtitle: '', percent: 20, from: '17:00', to: '23:30', days: [4, 5, 6, 0], showTeaser: true, slugs: [] };
+      const set = new Set(Array.isArray(hh.slugs) ? hh.slugs : []);
+      if (el.checked) set.add(el.value); else set.delete(el.value);
+      hh.slugs = [...set];
+      markDirty(); render();
+    },
+    happyHourDay(el) {
+      const hh = data.settings.happyHour ||= { enabled: true, badge: '🍹 HAPPY HOUR COCHI · DESCUENTO POR HORA', title: 'Happy Hour en Cochi', subtitle: '', percent: 20, from: '17:00', to: '23:30', days: [4, 5, 6, 0], showTeaser: true, slugs: [] };
+      const set = new Set(Array.isArray(hh.days) ? hh.days : []);
+      if (el.checked) set.add(Number(el.value)); else set.delete(Number(el.value));
+      hh.days = [...set].sort();
       markDirty(); render();
     }
   };
@@ -1469,6 +1805,7 @@
       campaignLinksReady = false; render(); return;
     }
     if (event.target.id === 'statsPeriod') { statsPeriod = event.target.value; render(); return; }
+    if (event.target.id === 'salesReportStatusSelect') { salesReportStatus = event.target.value; render(); return; }
     if (event.target.id === 'ordersToday') { ordersToday = event.target.checked; render(); return; }
     if (event.target.id === 'customerSort') { customerSort = event.target.value; render(); return; }
     if (event.target.id === 'customerExportFilter') { customerExportFilter = event.target.value; render(); return; }
