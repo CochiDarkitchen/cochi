@@ -521,5 +521,32 @@ body{background:var(--pos-bg)}
 .card--sales-report{border:1.5px solid #94a3b8;background:linear-gradient(180deg,#f8fafc 0%,#ffffff 100%)}
 .rep-dishes{font-size:12px;line-height:1.45;font-weight:600;color:var(--ink)}
 
+/* ---- Modal de Registro Manual y Edición (WhatsApp, Llamada, Mostrador y Delivery Externo) ---- */
+.modal__box--wide{width:min(900px,100%);max-height:92vh}
+.modal__body--editor{padding:18px 20px;overflow-y:auto;background:#fff}
+.editor-modal-form{display:grid;gap:16px}
+.editor-section{display:grid;gap:8px;padding:14px 16px;border:1px solid var(--pos-border);border-radius:16px;background:var(--pos-bg)}
+.editor-section h4{margin:0;font-size:14px;font-weight:900;letter-spacing:-.02em}
+.editor-section--delivery{border:1.5px solid #f59e0b;background:linear-gradient(180deg,#fffbeb 0%,#ffffff 100%)}
+.editor-items-list{display:grid;gap:8px}
+.editor-item-row{display:grid;grid-template-columns:74px minmax(150px,1.5fr) 120px minmax(120px,1fr) auto;gap:8px;align-items:end;padding:10px;border:1px solid var(--pos-border);border-radius:12px;background:#fff}
+@media (max-width:740px){.editor-item-row{grid-template-columns:1fr 1fr}}
+.editor-item-col{display:grid;gap:4px;font-size:11.5px;font-weight:800;color:var(--soft)}
+.editor-item-del{height:40px;align-self:end}
+.editor-totals-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media (max-width:720px){.editor-totals-grid{grid-template-columns:1fr}}
+.editor-total-card{display:grid;gap:3px;padding:12px 14px;border-radius:14px;border:1.5px solid var(--pos-border);background:#fff}
+.editor-total-card span{font-size:11.5px;font-weight:800;color:var(--soft);text-transform:uppercase;letter-spacing:.03em}
+.editor-total-card strong{font-size:20px;font-weight:900;letter-spacing:-.03em;color:var(--ink)}
+.editor-total-card small{font-size:11.5px;color:var(--soft);font-weight:600}
+.editor-total-card--net{border-color:#16a34a;background:#f0fdf4}
+.editor-total-card--net strong{color:#15803d}
+.editor-total-card--delivery{border-color:#f59e0b;background:#fffbeb}
+.editor-total-card--delivery strong{color:#b45309}
+.editor-total-card--grand{border-color:var(--ink);background:#181614;color:#fff}
+.editor-total-card--grand span,.editor-total-card--grand small{color:#d1d5db}
+.editor-total-card--grand strong{color:#fff}
+
+
 
 

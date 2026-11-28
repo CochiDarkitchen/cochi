@@ -78,28 +78,36 @@
     setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 500);
   }
   const csvNumber = n => (Number(n) || 0).toFixed(2).replace('.', ',');
-  let customerExportFilter = 'all', salesReportPeriod = 'hoy', salesReportStatus = 'validas';
+  const yesterday = () => new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+  let customerExportFilter = 'all', salesReportPeriod = 'hoy', salesReportStatus = 'validas', salesCustomDate = yesterday();
+  let editorState = null;
+  const SOURCE_LABELS = { whatsapp: '💬 WhatsApp', llamada: '📞 Llamada', mostrador: '🏪 En persona / Mostrador', web: '🌐 Menú Web' };
+  const sourceLabel = s => SOURCE_LABELS[s] || '💬 WhatsApp';
   function caracasDayString(value) {
     if (!value) return '';
     try { return new Date(value).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }); } catch { return ''; }
   }
   function salesReportRange(period = salesReportPeriod) {
-    const t = today();
+    const t = today(), y = yesterday();
     const now = new Date();
     const wk = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Caracas', weekday: 'short' }).format(now);
     const dayIdx = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wk);
-    // Viernes a Domingo del fin de semana activo (o el último fin de semana si hoy es lunes a jueves)
     const friOffset = dayIdx === 5 ? 0 : dayIdx === 6 ? -1 : dayIdx === 0 ? -2 : -(dayIdx + 2);
     const shiftDate = offset => new Date(now.getTime() + offset * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
     const friDate = shiftDate(friOffset);
     const sunDate = shiftDate(dayIdx >= 1 && dayIdx <= 4 ? (7 - dayIdx) : (friOffset + 2));
     const monthPrefix = t.slice(0, 7);
     const monthName = new Intl.DateTimeFormat('es-VE', { timeZone: 'America/Caracas', month: 'long', year: 'numeric' }).format(now);
-    if (period === 'hoy') return { id: 'hoy', label: `Ventas del día de hoy (${t})`, match: o => caracasDayString(o.createdAt) === t };
-    if (period === 'finde') return { id: 'finde', label: `Ventas de este fin de semana (${friDate} al ${sunDate})`, match: o => { const d = caracasDayString(o.createdAt); return d >= friDate && d <= sunDate; } };
-    if (period === 'mes') return { id: 'mes', label: `Ventas de este mes (${monthName})`, match: o => caracasDayString(o.createdAt).startsWith(monthPrefix) };
-    if (period === '7dias') return { id: '7dias', label: 'Ventas de los últimos 7 días', match: o => o.createdAt && (Date.now() - new Date(o.createdAt).getTime() <= 7 * 86400000) };
-    return { id: 'todo', label: 'Todo el historial de ventas', match: () => true };
+    if (period === 'hoy') return { id: 'hoy', dateDefault: t, label: `Ventas del día de hoy (${t})`, match: o => caracasDayString(o.createdAt) === t };
+    if (period === 'ayer') return { id: 'ayer', dateDefault: y, label: `Ventas de ayer (${y})`, match: o => caracasDayString(o.createdAt) === y };
+    if (period === 'fecha') {
+      const target = salesCustomDate || y;
+      return { id: 'fecha', dateDefault: target, label: `Ventas del día ${target}`, match: o => caracasDayString(o.createdAt) === target };
+    }
+    if (period === 'finde') return { id: 'finde', dateDefault: t, label: `Ventas de este fin de semana (${friDate} al ${sunDate})`, match: o => { const d = caracasDayString(o.createdAt); return d >= friDate && d <= sunDate; } };
+    if (period === 'mes') return { id: 'mes', dateDefault: t, label: `Ventas de este mes (${monthName})`, match: o => caracasDayString(o.createdAt).startsWith(monthPrefix) };
+    if (period === '7dias') return { id: '7dias', dateDefault: t, label: 'Ventas de los últimos 7 días', match: o => o.createdAt && (Date.now() - new Date(o.createdAt).getTime() <= 7 * 86400000) };
+    return { id: 'todo', dateDefault: t, label: 'Todo el historial de ventas', match: () => true };
   }
   function salesReportOrders() {
     const range = salesReportRange(salesReportPeriod);
@@ -119,7 +127,7 @@
     }).join(separator);
   }
   function orderModalityLabel(order) {
-    const base = order.mode === 'pickup' ? 'Para llevar / Retiro en local' : 'Delivery a domicilio';
+    const base = order.mode === 'pickup' ? 'Para llevar / Retiro en local' : `Delivery externo${order.deliveryPartner && order.deliveryPartner !== 'Servicio de delivery externo' ? ` (${order.deliveryPartner})` : ''}`;
     const res = order.isReservation && order.reservationDay ? ` · Reserva: ${order.reservationDay}${order.reservationTime ? ` ${order.reservationTime}` : ''}` : '';
     return base + res;
   }
@@ -189,12 +197,17 @@
   function filteredExportCustomers() {
     const all = allDatabaseCustomers();
     const q = customerQuery.trim().toLowerCase();
-    const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+    const t = today(), y = yesterday();
+    const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
     const lastAt = c => String((Array.isArray(c.orders) && c.orders[0]?.createdAt) || '');
     const sorters = { recientes: (a, b) => lastAt(b).localeCompare(lastAt(a)), pedidos: (a, b) => (b.orders?.length || 0) - (a.orders?.length || 0), gasto: (a, b) => spent(b) - spent(a), nombre: (a, b) => String(a.name).localeCompare(String(b.name), 'es') };
     return all.filter(c => {
+      const ords = Array.isArray(c.orders) ? c.orders : [];
+      if (customerExportFilter === 'today') return ords.some(o => caracasDayString(o.createdAt) === t);
+      if (customerExportFilter === 'yesterday') return ords.some(o => caracasDayString(o.createdAt) === y);
+      if (customerExportFilter === 'custom_date') return ords.some(o => caracasDayString(o.createdAt) === (salesCustomDate || y));
       if (customerExportFilter === 'whatsapp') return Boolean(c.marketingConsent && c.marketingChannel !== 'email');
-      if (customerExportFilter === 'frequent') return (c.orders || []).filter(o => !isCancelled(o)).length >= 2;
+      if (customerExportFilter === 'frequent') return ords.filter(o => !isCancelled(o)).length >= 2;
       if (customerExportFilter === 'search' && q) return `${c.name} ${c.phone} ${c.email || ''} ${c.sector || ''}`.toLowerCase().includes(q);
       return true;
     }).sort(sorters[customerSort] || sorters.recientes);
@@ -751,21 +764,23 @@
       const soldToday = todayOrders.filter(isConfirmed).reduce((sum, o) => sum + (Number(o.finalTotalUSD) || 0), 0);
       const filterBar = FILTERS.map(([id, label]) => { const n = id === 'pending' ? count('pending') : id === 'encurso' ? count('confirmed') + count('preparing') : id === 'ready' ? count('ready') : 0; return `<button type="button" class="fchip${orderFilter === id ? ' is-on' : ''}" data-act="orderFilter" data-filter="${id}" aria-pressed="${orderFilter === id}">${label}${n ? ` <b>${n}</b>` : ''}</button>`; }).join('');
       const cards = list.slice(0, ordersLimit).map(orderCard).join('');
-      return `<section class="card"><div class="section-head"><div><h2>Comandas y pedidos</h2><p class="card__intro">Cada pedido llega como <strong>por confirmar</strong>. Puedes pulsar <strong>✓ ¡Orden lista!</strong> directamente en cualquier comanda para que deje de estar pendiente y pase a lista de inmediato, o confirmar su delivery e imprimir el ticket de 58 mm.</p></div><div class="head-actions"><button type="button" class="btn btn--small" data-act="toggleCompactOrders" aria-pressed="${compactOrders}">${compactOrders ? 'Vista detallada' : 'Vista compacta'}</button><button type="button" class="btn btn--small" data-act="refreshOrders">Actualizar</button><button type="button" class="btn btn--small" data-act="goTab" data-goto="estadisticas">📊 Reportes (Hoy / Finde / Mes)</button><button type="button" class="btn btn--small" data-act="exportOrders">Descargar para Excel</button></div></div>
+      return `<section class="card"><div class="section-head"><div><h2>Comandas y pedidos</h2><p class="card__intro">Cada pedido llega como <strong>por confirmar</strong>. El <strong>servicio de delivery es externo (aparte de Cochi)</strong>, por lo que el ingreso neto de Cochi y el pago al delivery se calculan por separado. También puedes registrar ventas por WhatsApp, llamada o mostrador (de hoy o de ayer) o editar cualquier comanda.</p></div><div class="head-actions"><button type="button" class="btn btn--red" data-act="openNewOrderModal">➕ Registrar venta / pedido manual</button><button type="button" class="btn btn--small" data-act="toggleCompactOrders" aria-pressed="${compactOrders}">${compactOrders ? 'Vista detallada' : 'Vista compacta'}</button><button type="button" class="btn btn--small" data-act="refreshOrders">Actualizar</button><button type="button" class="btn btn--small" data-act="goTab" data-goto="estadisticas">📊 Reportes (Hoy / Ayer / Finde / Mes)</button><button type="button" class="btn btn--small" data-act="exportOrders">Descargar para Excel</button></div></div>
         <div class="metric-grid metric-grid--4"><div class="metric${count('pending') ? ' metric--alert' : ''}"><strong>${count('pending')}</strong><span>Por confirmar</span></div><div class="metric"><strong>${count('confirmed') + count('preparing')}</strong><span>En preparación</span></div><div class="metric metric--ready"><strong>${count('ready')}</strong><span>¡Órdenes listas!</span></div><div class="metric"><strong>${moneyText(soldToday)}</strong><span>Confirmado hoy</span></div></div>
         <div class="filters" role="group" aria-label="Filtrar comandas">${filterBar}</div>
         <div class="toolbar"><input type="search" id="orderSearch" placeholder="Buscar cliente, teléfono, sector o número..." value="${esc(orderQuery)}" aria-label="Buscar comandas"><label class="chk chk--pill"><input type="checkbox" id="ordersToday" ${ordersToday ? 'checked' : ''}> Solo hoy</label></div>
         <p class="muted live-note"><span class="live-dot" aria-hidden="true"></span> Se actualiza sola cada 30 segundos. <button type="button" class="linkbtn" data-act="toggleSound">${soundOn ? 'Sonido de aviso: activado' : 'Sonido de aviso: apagado'}</button></p></section>
-        ${cards ? `<div class="pos-orders-layout"><div class="orders-list${compactOrders ? ' orders-list--compact' : ''}">${cards}</div>${activeOrder ? renderOrderInvoicePanel(activeOrder) : ''}</div>` : `<section class="card"><p class="muted">${orders.length ? 'No hay comandas con este filtro.' : 'Todavía no hay pedidos. Cuando un cliente envíe su solicitud a WhatsApp, aparecerá aquí.'}</p></section>`}${list.length > ordersLimit ? `<button type="button" class="btn btn--small" data-act="loadMoreOrders">Mostrar ${Math.min(50, list.length - ordersLimit)} pedidos más</button>` : ''}`;
+        ${cards ? `<div class="pos-orders-layout"><div class="orders-list${compactOrders ? ' orders-list--compact' : ''}">${cards}</div>${activeOrder ? renderOrderInvoicePanel(activeOrder) : ''}</div>` : `<section class="card"><p class="muted">${orders.length ? 'No hay comandas con este filtro.' : 'Todavía no hay pedidos. Puedes pulsar "➕ Registrar venta / pedido manual" para anotar pedidos de WhatsApp, llamadas o mostrador.'}</p></section>`}${list.length > ordersLimit ? `<button type="button" class="btn btn--small" data-act="loadMoreOrders">Mostrar ${Math.min(50, list.length - ordersLimit)} pedidos más</button>` : ''}`;
     },
     estadisticas() {
       const repRange = salesReportRange(salesReportPeriod);
       const repList = salesReportOrders();
       const repProductsSum = repList.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-      const repDeliverySum = repList.reduce((sum, o) => sum + (Number(o.deliveryFeeUSD) || 0), 0);
-      const repGrandUsd = repList.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const repProductsBs = repList.reduce((sum, o) => sum + ((Number(o.total ?? o.productsTotal) || 0) * orderRate(o)), 0);
+      const repDeliverySum = repList.reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
+      const repDeliveryBs = repList.reduce((sum, o) => sum + ((o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)) * orderRate(o)), 0);
+      const repGrandUsd = repList.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0), 0);
       const repGrandBs = repList.reduce((sum, o) => {
-        const amt = Number(o.finalTotalUSD ?? o.total) || 0;
+        const amt = Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0;
         return sum + amt * orderRate(o);
       }, 0);
       const repUnits = repList.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
@@ -773,55 +788,71 @@
       const repDelivery = repList.length - repPickup;
       const PERIOD_BTNS = [
         ['hoy', '📅 Ventas de Hoy'],
+        ['ayer', '📆 Ventas de Ayer'],
+        ['fecha', '📌 Elegir Fecha'],
         ['finde', '🔥 Este Fin de Semana'],
         ['mes', '🗓️ Este Mes'],
         ['7dias', 'Últimos 7 días'],
         ['todo', 'Todo el historial']
       ].map(([id, lbl]) => `<button type="button" class="fchip${salesReportPeriod === id ? ' is-on' : ''}" data-act="setSalesReportPeriod" data-period="${id}" aria-pressed="${salesReportPeriod === id}">${lbl}</button>`).join('');
-      const repRowsHtml = repList.slice(0, 25).map((o, idx) => {
-        const paidUsd = Number(o.finalTotalUSD ?? o.total) || 0;
+      const repRowsHtml = repList.slice(0, 35).map((o) => {
+        const cochiNet = Number(o.total ?? o.productsTotal) || 0;
+        const delivFee = o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0);
+        const paidUsd = Number(o.finalTotalUSD ?? (cochiNet + delivFee)) || 0;
         const rate = orderRate(o);
         const paidBs = rate > 0 ? `Bs. ${fmtBs(paidUsd * rate)}` : '—';
         return `<tr>
-          <td><strong>${esc(o.id)}</strong><br><small class="muted">${esc(dateTime(o.createdAt))}</small></td>
+          <td><strong>${esc(o.id)}</strong><br><small class="muted">${esc(dateTime(o.createdAt))}</small><br><span class="pmeta">${esc(sourceLabel(o.source))}</span></td>
           <td><strong>${esc(o.name)}</strong><br><small><code>+${esc(waPhone(o.phone))}</code>${o.sector ? ` · ${esc(o.sector)}` : ''}</small></td>
-          <td><strong>${esc(o.mode === 'pickup' ? 'Para llevar / Retiro' : 'Delivery a domicilio')}</strong><br><small class="muted">${esc(orderFulfillmentLabel(o))}${o.isReservation && o.reservationDay ? ` · Reserva: ${o.reservationDay}` : ''}</small></td>
+          <td><strong>${esc(orderModalityLabel(o))}</strong><br><small class="muted">${esc(orderFulfillmentLabel(o))}</small></td>
           <td><div class="rep-dishes">${esc(formatOrderDishes(o, ' | ')) || 'Sin detalle'}</div>${o.notes ? `<small class="muted">Nota: ${esc(o.notes)}</small>` : ''}</td>
-          <td style="text-align:right;white-space:nowrap"><strong>${moneyText(paidUsd)}</strong><br><small class="muted">${o.mode === 'pickup' ? 'Sin delivery' : (hasTotal(o) ? `Deliv: ${moneyText(o.deliveryFeeUSD)}` : 'Deliv. por conf.')}</small><br><small>${esc(paidBs)}</small></td>
+          <td style="text-align:right;white-space:nowrap">
+            <strong>Neto Cochi: ${moneyText(cochiNet)}</strong><br>
+            <small class="muted">${o.mode === 'pickup' ? 'Retiro ($0 delivery)' : (hasTotal(o) || o.deliveryFeeUSD !== null ? `🛵 Delivery externo: ${moneyText(delivFee)}` : '🛵 Delivery por confirmar')}</small><br>
+            <small><strong>Total cliente: ${moneyText(paidUsd)}</strong> (${esc(paidBs)})</small>
+          </td>
+          <td style="text-align:right;white-space:nowrap">
+            <button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${esc(o.id)}">✏️ Editar</button>
+          </td>
         </tr>`;
       }).join('');
       const salesReportHub = `<section class="card card--sales-report">
         <div class="section-head">
           <div>
-            <h2>📊 Reporte y Cierre de Ventas (Excel y PDF)</h2>
-            <p class="card__intro">Saca el reporte detallado de las ventas del <strong>día de hoy</strong>, de <strong>este fin de semana</strong> o de <strong>este mes</strong> con todo lo que pidieron, cliente, teléfono, si fue para llevar/retiró o delivery y el monto pagado.</p>
+            <h2>📊 Reporte y Cierre de Ventas (Hoy · Ayer · Fin de Semana · Mes)</h2>
+            <p class="card__intro">El <strong>servicio de delivery es externo (aparte de Cochi)</strong>: aquí ves separado el <strong>Ingreso Neto de Cochi (Comida)</strong> y el <strong>Pago al Servicio de Delivery Externo</strong>. Puedes anotar ventas de <strong>ayer o de hoy</strong> (WhatsApp, llamada o mostrador), editarlas si faltó el delivery y exportarlas en <strong>PDF</strong> o <strong>Excel</strong>.</p>
           </div>
-          <span class="chip chip--on">${repList.length} venta(s) en el período</span>
+          <div class="head-actions">
+            <button type="button" class="btn btn--red" data-act="openNewOrderModal" data-default-date="${esc(repRange.dateDefault)}">➕ Agregar venta / cliente (${salesReportPeriod === 'ayer' ? 'de Ayer' : salesReportPeriod === 'fecha' ? salesCustomDate : 'Manual'})</button>
+          </div>
         </div>
         <div class="filters" role="group" aria-label="Elegir período del reporte de ventas">${PERIOD_BTNS}</div>
         <div class="export-controls">
           <div class="row2" style="align-items:end">
-            <label class="field">Período seleccionado: <strong>${esc(repRange.label)}</strong>
-              <select id="salesReportStatusSelect">
-                <option value="validas" ${salesReportStatus === 'validas' ? 'selected' : ''}>Todas las ventas válidas (Confirmadas, Listas, Entregadas y Pendientes)</option>
-                <option value="confirmadas" ${salesReportStatus === 'confirmadas' ? 'selected' : ''}>Solo ventas con total confirmado / cobrado</option>
-                <option value="todas" ${salesReportStatus === 'todas' ? 'selected' : ''}>Incluir también pedidos cancelados</option>
-              </select>
-            </label>
+            <div style="display:grid;gap:10px">
+              ${salesReportPeriod === 'fecha' ? `<label class="field">Elegir día exacto a consultar / exportar<input type="date" id="salesCustomDateInput" value="${esc(salesCustomDate || yesterday())}"></label>` : ''}
+              <label class="field">Período activo: <strong>${esc(repRange.label)}</strong>
+                <select id="salesReportStatusSelect">
+                  <option value="validas" ${salesReportStatus === 'validas' ? 'selected' : ''}>Todas las ventas válidas (Confirmadas, Listas, Entregadas y Pendientes)</option>
+                  <option value="confirmadas" ${salesReportStatus === 'confirmadas' ? 'selected' : ''}>Solo ventas con total confirmado / cobrado</option>
+                  <option value="todas" ${salesReportStatus === 'todas' ? 'selected' : ''}>Incluir también pedidos cancelados</option>
+                </select>
+              </label>
+            </div>
             <div class="export-btns">
-              <button type="button" class="btn btn--red" data-act="exportSalesExcel">📊 Exportar Ventas a Excel (.xls)</button>
-              <button type="button" class="btn btn--ready" data-act="exportSalesPdf">📄 Exportar Ventas a PDF</button>
+              <button type="button" class="btn btn--red" data-act="exportSalesExcel">📊 Exportar a Excel (.xls)</button>
+              <button type="button" class="btn btn--ready" data-act="exportSalesPdf">📄 Exportar a PDF</button>
               <button type="button" class="btn btn--small" data-act="exportSalesCsv">🗄️ Descargar CSV</button>
             </div>
           </div>
         </div>
         <div class="metric-grid metric-grid--4">
-          <div class="metric"><strong>${repList.length}</strong><span>Pedidos (${repDelivery} Deliv. / ${repPickup} Retiro)</span></div>
-          <div class="metric"><strong>${repUnits} uds.</strong><span>Platos vendidos</span></div>
-          <div class="metric"><strong>${moneyText(repProductsSum)}</strong><span>Ventas en productos</span></div>
-          <div class="metric metric--ready"><strong>${moneyText(repGrandUsd)}</strong><span>Total pagado (${repGrandBs > 0 ? `Bs. ${fmtBs(repGrandBs)}` : 'USD'})</span></div>
+          <div class="metric"><strong>${repList.length}</strong><span>Pedidos (${repDelivery} Delivery / ${repPickup} Para llevar · Retiro)</span></div>
+          <div class="metric metric--ready"><strong>${moneyText(repProductsSum)}</strong><span>💰 Ingreso Neto Cochi (${repProductsBs > 0 ? `Bs. ${fmtBs(repProductsBs)}` : `${repUnits} platos`})</span></div>
+          <div class="metric"><strong>${moneyText(repDeliverySum)}</strong><span>🛵 Servicio Delivery Externo (${repDelivery} envíos${repDeliveryBs > 0 ? ` · Bs. ${fmtBs(repDeliveryBs)}` : ''})</span></div>
+          <div class="metric"><strong>${moneyText(repGrandUsd)}</strong><span>🧾 Total Cobrado Clientes (${repGrandBs > 0 ? `Bs. ${fmtBs(repGrandBs)}` : 'Comida + Delivery'})</span></div>
         </div>
-        ${repList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>Comanda / Fecha</th><th>Cliente / Teléfono</th><th>Modalidad (Para llevar / Delivery)</th><th>Todo lo que pidió</th><th style="text-align:right">Lo que pagó</th></tr></thead><tbody>${repRowsHtml}</tbody></table>${repList.length > 25 ? `<p class="muted" style="margin:8px 0 0">Mostrando las primeras 25 de ${repList.length} ventas. Al exportar a PDF o Excel se incluyen las ${repList.length} ventas completas con sus totales.</p>` : ''}</div>` : `<p class="muted">No hay ventas registradas en <strong>${esc(repRange.label)}</strong> con este filtro.</p>`}
+        ${repList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>Comanda / Fecha / Canal</th><th>Cliente / Teléfono</th><th>Modalidad (Para llevar / Delivery externo)</th><th>Todo lo que pidió</th><th style="text-align:right">Neto Cochi / Delivery / Total</th><th style="text-align:right">Acción</th></tr></thead><tbody>${repRowsHtml}</tbody></table>${repList.length > 35 ? `<p class="muted" style="margin:8px 0 0">Mostrando las primeras 35 de ${repList.length} ventas. Al exportar a PDF o Excel se incluyen las ${repList.length} ventas completas.</p>` : ''}</div>` : `<p class="muted">No hay ventas registradas en <strong>${esc(repRange.label)}</strong>. Pulsa <strong>➕ Agregar venta / cliente</strong> arriba si deseas anotar pedidos de ese día y exportarlos ahora.</p>`}
       </section>`;
       const cutoff = statsPeriod === 'all' ? 0 : Date.now() - Number(statsPeriod) * 86400000;
       const filtered = orders.filter(o => !cutoff || new Date(o.createdAt).getTime() >= cutoff);
@@ -873,7 +904,9 @@
     clientes() {
       const q = customerQuery.trim().toLowerCase();
       const allDb = allDatabaseCustomers();
-      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const t = today(), y = yesterday();
+      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+      const delivSpent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o) && o.mode !== 'pickup').reduce((sum, o) => sum + (Number(o.deliveryFeeUSD) || 0), 0);
       const lastAt = c => String((Array.isArray(c.orders) && c.orders[0]?.createdAt) || '');
       const sorters = { recientes: (a, b) => lastAt(b).localeCompare(lastAt(a)), pedidos: (a, b) => (b.orders?.length || 0) - (a.orders?.length || 0), gasto: (a, b) => spent(b) - spent(a), nombre: (a, b) => String(a.name).localeCompare(String(b.name), 'es') };
       const rows = allDb.filter(c => !q || `${c.name} ${c.phone} ${c.email || ''} ${c.sector || ''}`.toLowerCase().includes(q)).sort(sorters[customerSort] || sorters.recientes);
@@ -881,55 +914,89 @@
       const eligible = rows.filter(c => c.marketingConsent && c.marketingChannel !== 'email');
       const chosen = eligible.filter(c => selectedCustomerIds.has(String(c.id)));
       const totalOrdersCount = exportList.reduce((sum, c) => sum + (Array.isArray(c.orders) ? c.orders.length : 0), 0);
-      const totalSpentSum = exportList.reduce((sum, c) => sum + spent(c), 0);
-      const tablePreviewRows = exportList.slice(0, 12).map((c, idx) => {
+      const totalCochiNetSum = exportList.reduce((sum, c) => sum + spent(c), 0);
+      const totalDelivSum = exportList.reduce((sum, c) => sum + delivSpent(c), 0);
+      const countToday = allDb.filter(c => (c.orders || []).some(o => caracasDayString(o.createdAt) === t)).length;
+      const countYesterday = allDb.filter(c => (c.orders || []).some(o => caracasDayString(o.createdAt) === y)).length;
+      const tablePreviewRows = exportList.slice(0, 15).map((c, idx) => {
         const list = Array.isArray(c.orders) ? c.orders : [];
         const intlPhone = waPhone(c.phone);
-        return `<tr><td>${idx + 1}</td><td><strong>${esc(c.name)}</strong></td><td><code>+${esc(intlPhone)}</code><br><small class="muted">${esc(c.phone)}</small></td><td>${esc(c.sector || '—')}</td><td>${list.length}</td><td>${moneyText(spent(c))}</td><td>${list[0] ? esc(dateTime(list[0].createdAt)) : '—'}</td></tr>`;
+        const lastOrd = list[0];
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td><strong>${esc(c.name)}</strong><br><span class="pmeta">${esc(sourceLabel(c.source || lastOrd?.source))}</span></td>
+          <td><code>+${esc(intlPhone)}</code><br><small class="muted">${esc(c.phone)}</small></td>
+          <td>${esc(c.sector || '—')}</td>
+          <td>${list.length}</td>
+          <td><strong>Neto Cochi: ${moneyText(spent(c))}</strong>${delivSpent(c) > 0 ? `<br><small class="muted">🛵 Deliv. ext.: ${moneyText(delivSpent(c))}</small>` : ''}</td>
+          <td>${lastOrd ? `${esc(dateTime(lastOrd.createdAt))}<br><small class="muted">${esc(lastOrd.mode === 'pickup' ? 'Para llevar / Retiro' : 'Delivery externo')}</small>` : '—'}</td>
+          <td style="text-align:right;white-space:nowrap">
+            <button type="button" class="btn btn--small" data-act="editCustomerModal" data-customer-id="${esc(c.id)}" data-customer-phone="${esc(c.phone)}">✏️ Editar</button>
+            ${lastOrd ? `<button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${esc(lastOrd.id)}" title="Editar su último pedido o agregarle delivery">🛵 Pedido</button>` : `<button type="button" class="btn btn--small" data-act="newOrderForCustomer" data-customer-phone="${esc(c.phone)}">➕ Pedido</button>`}
+          </td>
+        </tr>`;
       }).join('');
       const exportHubCard = `<section class="card card--export-hub">
         <div class="section-head">
           <div>
-            <h2>📂 Exportar base de datos de clientes y teléfonos</h2>
-            <p class="card__intro">Descarga el directorio de todas las personas y números de teléfono que han pedido en Cochi en formato <strong>Excel (.xls)</strong>, <strong>PDF</strong> o <strong>CSV</strong> para pasarlo a otra base de datos o sistema externo.</p>
+            <h2>📂 Base de datos de clientes y teléfonos (Agregar, Editar y Exportar)</h2>
+            <p class="card__intro">Registra clientes y pedidos que entraron por <strong>WhatsApp, llamada telefónica o en persona en mostrador</strong> (con fecha de <strong>hoy, de ayer o cualquier día</strong>), edítalos si te equivocaste o si faltó colocarles el <strong>servicio de delivery externo</strong>, y expórtalos en <strong>Excel (.xls)</strong> o <strong>PDF</strong>.</p>
           </div>
-          <span class="chip chip--on">${exportList.length} contacto(s) listos</span>
+          <div class="head-actions">
+            <button type="button" class="btn btn--red" data-act="openNewOrderModal" data-default-date="${customerExportFilter === 'yesterday' ? esc(y) : customerExportFilter === 'custom_date' ? esc(salesCustomDate) : esc(t)}">➕ Agregar cliente y pedido (WhatsApp / Llamada / Mostrador)</button>
+            <button type="button" class="btn btn--small" data-act="openNewCustomerModal">👤 Solo agregar contacto</button>
+          </div>
+        </div>
+        <div class="filters" role="group" aria-label="Filtro rápido por día de pedido">
+          <button type="button" class="fchip${customerExportFilter === 'all' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="all">Todos (${allDb.length})</button>
+          <button type="button" class="fchip${customerExportFilter === 'yesterday' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="yesterday">📆 Pidieron Ayer (${countYesterday})</button>
+          <button type="button" class="fchip${customerExportFilter === 'today' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="today">📅 Pidieron Hoy (${countToday})</button>
+          <button type="button" class="fchip${customerExportFilter === 'custom_date' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="custom_date">📌 Elegir Fecha</button>
+          <button type="button" class="fchip${customerExportFilter === 'whatsapp' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="whatsapp">Autorizaron WhatsApp</button>
         </div>
         <div class="metric-grid metric-grid--4">
-          <div class="metric"><strong>${allDb.length}</strong><span>Personas en base de datos</span></div>
-          <div class="metric"><strong>${exportList.length}</strong><span>Teléfonos a exportar</span></div>
+          <div class="metric"><strong>${exportList.length}</strong><span>Clientes en este filtro</span></div>
           <div class="metric"><strong>${totalOrdersCount}</strong><span>Pedidos acumulados</span></div>
-          <div class="metric"><strong>${moneyText(totalSpentSum)}</strong><span>Total histórico</span></div>
+          <div class="metric metric--ready"><strong>${moneyText(totalCochiNetSum)}</strong><span>💰 Venta Neta Cochi</span></div>
+          <div class="metric"><strong>${moneyText(totalDelivSum)}</strong><span>🛵 Delivery Externo (Aparte)</span></div>
         </div>
         <div class="export-controls">
-          <label class="field">¿Qué registros deseas exportar?
-            <select id="customerExportFilter">
-              <option value="all" ${customerExportFilter === 'all' ? 'selected' : ''}>Todos los clientes y teléfonos que han pedido (${allDb.length})</option>
-              <option value="whatsapp" ${customerExportFilter === 'whatsapp' ? 'selected' : ''}>Solo clientes que autorizaron promociones por WhatsApp (${allDb.filter(c => c.marketingConsent && c.marketingChannel !== 'email').length})</option>
-              <option value="frequent" ${customerExportFilter === 'frequent' ? 'selected' : ''}>Solo clientes frecuentes con 2 o más pedidos (${allDb.filter(c => (c.orders || []).length >= 2).length})</option>
-              <option value="search" ${customerExportFilter === 'search' ? 'selected' : ''}>Solo los filtrados en el buscador (${rows.length})</option>
-            </select>
-          </label>
-          <div class="export-btns">
-            <button type="button" class="btn btn--red" data-act="exportCustomersExcel">📊 Exportar en Excel (.xls)</button>
-            <button type="button" class="btn btn--ready" data-act="exportCustomersPdf">📄 Exportar en PDF</button>
-            <button type="button" class="btn btn--small" data-act="exportCustomers">🗄️ Descargar CSV (Base de Datos)</button>
-            <button type="button" class="btn btn--small" data-act="copyCustomerPhones">📋 Copiar teléfonos y nombres</button>
+          <div class="row2" style="align-items:end">
+            <div style="display:grid;gap:10px">
+              ${customerExportFilter === 'custom_date' ? `<label class="field">Elegir fecha de los pedidos a filtrar y exportar<input type="date" id="customerCustomDateInput" value="${esc(salesCustomDate || y)}"></label>` : ''}
+              <label class="field">¿Qué registros deseas ver y exportar?
+                <select id="customerExportFilter">
+                  <option value="all" ${customerExportFilter === 'all' ? 'selected' : ''}>Todos los clientes y teléfonos que han pedido (${allDb.length})</option>
+                  <option value="yesterday" ${customerExportFilter === 'yesterday' ? 'selected' : ''}>📆 Clientes que pidieron AYER (${y}) (${countYesterday})</option>
+                  <option value="today" ${customerExportFilter === 'today' ? 'selected' : ''}>📅 Clientes que pidieron HOY (${t}) (${countToday})</option>
+                  <option value="custom_date" ${customerExportFilter === 'custom_date' ? 'selected' : ''}>📌 Clientes que pidieron en fecha específica (${salesCustomDate || y})</option>
+                  <option value="whatsapp" ${customerExportFilter === 'whatsapp' ? 'selected' : ''}>Solo clientes que autorizaron promociones por WhatsApp (${allDb.filter(c => c.marketingConsent && c.marketingChannel !== 'email').length})</option>
+                  <option value="frequent" ${customerExportFilter === 'frequent' ? 'selected' : ''}>Solo clientes frecuentes con 2 o más pedidos (${allDb.filter(c => (c.orders || []).length >= 2).length})</option>
+                  <option value="search" ${customerExportFilter === 'search' ? 'selected' : ''}>Solo los filtrados en el buscador (${rows.length})</option>
+                </select>
+              </label>
+            </div>
+            <div class="export-btns">
+              <button type="button" class="btn btn--red" data-act="exportCustomersExcel">📊 Exportar en Excel (.xls)</button>
+              <button type="button" class="btn btn--ready" data-act="exportCustomersPdf">📄 Exportar en PDF</button>
+              <button type="button" class="btn btn--small" data-act="exportCustomers">🗄️ Descargar CSV (Base de Datos)</button>
+              <button type="button" class="btn btn--small" data-act="copyCustomerPhones">📋 Copiar teléfonos y nombres</button>
+            </div>
           </div>
         </div>
-        ${exportList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>#</th><th>Nombre y Apellido</th><th>Teléfono (+58)</th><th>Sector</th><th>Pedidos</th><th>Total USD</th><th>Último pedido</th></tr></thead><tbody>${tablePreviewRows}</tbody></table>${exportList.length > 12 ? `<p class="muted" style="margin:8px 0 0">Mostrando vista previa de los primeros 12 de ${exportList.length} registros. El archivo Excel / PDF incluye los ${exportList.length} completos.</p>` : ''}</div>` : '<p class="muted">Aún no hay registros con ese filtro para exportar.</p>'}
+        ${exportList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>#</th><th>Cliente / Canal</th><th>Teléfono (+58)</th><th>Sector</th><th>Pedidos</th><th>Neto Cochi / Delivery Ext.</th><th>Último pedido</th><th style="text-align:right">Editar</th></tr></thead><tbody>${tablePreviewRows}</tbody></table>${exportList.length > 15 ? `<p class="muted" style="margin:8px 0 0">Mostrando vista previa de los primeros 15 de ${exportList.length} registros. El archivo Excel / PDF incluye los ${exportList.length} completos.</p>` : ''}</div>` : `<p class="muted">No hay clientes registrados en este filtro. Pulsa <strong>➕ Agregar cliente y pedido</strong> arriba para anotar clientes que pidieron ayer o hoy por WhatsApp, llamada o mostrador.</p>`}
       </section>`;
       const cards = rows.map(c => {
         const customerOrders = Array.isArray(c.orders) ? c.orders : [];
         const last = customerOrders[0], wa = waPhone(c.phone);
         const canCampaign = Boolean(c.marketingConsent && c.marketingChannel !== 'email');
         const frequent = customerOrders.filter(o => !isCancelled(o)).length >= 3;
-        return `<article class="item"><div class="item__fields"><div class="customer-head"><h3>${esc(c.name)}${frequent ? ' <span class="chip chip--prep">Cliente frecuente</span>' : ''}</h3>${canCampaign ? `<label class="customer-check"><input type="checkbox" data-customer-select="${esc(c.id)}" ${selectedCustomerIds.has(String(c.id)) ? 'checked' : ''}> Seleccionar</label>` : ''}</div><p class="preview">Teléfono: <strong>+${esc(wa)}</strong> (${esc(c.phone)})${c.email ? ` · Correo: ${esc(c.email)}` : ''}</p>
+        return `<article class="item"><div class="item__fields"><div class="customer-head"><h3>${esc(c.name)} <span class="pmeta">${esc(sourceLabel(c.source || last?.source))}</span>${frequent ? ' <span class="chip chip--prep">Cliente frecuente</span>' : ''}</h3>${canCampaign ? `<label class="customer-check"><input type="checkbox" data-customer-select="${esc(c.id)}" ${selectedCustomerIds.has(String(c.id)) ? 'checked' : ''}> Seleccionar</label>` : ''}</div><p class="preview">Teléfono: <strong>+${esc(wa)}</strong> (${esc(c.phone)})${c.email ? ` · Correo: ${esc(c.email)}` : ''}</p>
           <p class="preview">${c.address ? `Dirección: ${esc(c.address)} · ${esc(c.sector || '')}` : 'Sin dirección registrada'}${c.reference ? ` · Ref.: ${esc(c.reference)}` : ''}</p>
-          <p class="preview">${customerOrders.length} pedido(s) · Total: ${moneyText(spent(c))} · ${last ? `Último: ${dateTime(last.createdAt)}` : 'Sin pedidos'}</p>
+          <p class="preview">${customerOrders.length} pedido(s) · <strong>Neto Cochi: ${moneyText(spent(c))}</strong>${delivSpent(c) > 0 ? ` · 🛵 Delivery externo: ${moneyText(delivSpent(c))}` : ''} · ${last ? `Último: ${dateTime(last.createdAt)}` : 'Sin pedidos'}</p>
           <p class="preview">${canCampaign ? `Autorizó promociones por WhatsApp${c.marketingConsentAt ? ` · ${dateTime(c.marketingConsentAt)}` : ''}` : c.marketingConsent ? 'Autorizó promociones por correo' : 'No autorizó promociones por WhatsApp'}</p>
-          ${customerOrders.slice(0, 5).map(o => `<div class="preview"><strong>${esc(o.id || 'Pedido')}</strong> · ${dateTime(o.createdAt)} · ${moneyText(o.finalTotalUSD ?? o.total)}<br>${(o.items || []).map(it => `${esc(it.quantity)}× ${esc(it.name)}`).join(' · ')}</div>`).join('')}
-        </div><div class="item__bar"><a class="btn btn--small" href="${waUrl(wa)}" target="_blank" rel="noopener">Abrir WhatsApp</a>${c.marketingConsent && !String(c.id).startsWith('ord-') ? `<button type="button" class="btn btn--danger" data-act="revokeConsent" data-customer-id="${esc(c.id)}">Retirar autorización</button>` : ''}</div></article>`;
+          ${customerOrders.slice(0, 5).map(o => `<div class="preview" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><strong>${esc(o.id || 'Pedido')}</strong> · ${dateTime(o.createdAt)} · <b>${esc(orderModalityLabel(o))}</b> · Neto Cochi: ${moneyText(o.total ?? o.productsTotal)}${o.mode !== 'pickup' ? ` + 🛵 Delivery ext.: ${hasTotal(o) || o.deliveryFeeUSD !== null ? moneyText(o.deliveryFeeUSD) : 'Por conf.'}` : ''}<br>${(o.items || []).map(it => `${esc(it.quantity)}× ${esc(it.name)}`).join(' · ')}</div><button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${esc(o.id)}">✏️ Editar pedido / delivery</button></div>`).join('')}
+        </div><div class="item__bar"><button type="button" class="btn btn--small" data-act="editCustomerModal" data-customer-id="${esc(c.id)}" data-customer-phone="${esc(c.phone)}">✏️ Editar datos del cliente</button><button type="button" class="btn btn--small" data-act="newOrderForCustomer" data-customer-phone="${esc(c.phone)}">➕ Agregarle un pedido (Hoy / Ayer)</button><a class="btn btn--small" href="${waUrl(wa)}" target="_blank" rel="noopener">Abrir WhatsApp</a>${c.marketingConsent && !String(c.id).startsWith('ord-') ? `<button type="button" class="btn btn--danger" data-act="revokeConsent" data-customer-id="${esc(c.id)}">Retirar autorización</button>` : ''}</div></article>`;
       }).join('');
       const ready = campaignLinksReady ? chosen : [];
       const campaignCards = ready.map(c => {
@@ -980,11 +1047,11 @@
       <div class="pos-invoice__items">${items || '<p class="muted">Sin productos registrados.</p>'}</div>
       <div class="pos-invoice__summary">
         <h4>Resumen de cobro</h4>
-        <div class="pos-invoice__row"><span>Sub Total</span><strong>${moneyText(order.productsTotal ?? orderBase(order))}</strong></div>
+        <div class="pos-invoice__row"><span>💰 Ingreso Neto Cochi (Comida)</span><strong>${moneyText(order.total ?? orderBase(order))}</strong></div>
         ${Number(order.discount) > 0 ? `<div class="pos-invoice__row"><span>Descuento (${esc(order.couponCode || 'Cupón')})</span><strong>-${moneyText(order.discount)}</strong></div>` : ''}
-        <div class="pos-invoice__row"><span>${isPickup ? 'Retiro en tienda' : 'Delivery'}</span><strong>${isPickup ? '$0.00' : moneyText(draftFee)}</strong></div>
+        <div class="pos-invoice__row"><span>${isPickup ? 'Retiro en tienda (Sin delivery)' : '🛵 Servicio Delivery Externo'}</span><strong>${isPickup ? '$0.00' : moneyText(draftFee)}</strong></div>
         <hr class="pos-invoice__divider">
-        <div class="pos-invoice__row pos-invoice__row--total"><span>Total a cobrar</span><strong>${moneyText(total)}</strong></div>
+        <div class="pos-invoice__row pos-invoice__row--total"><span>Total cobrado al cliente</span><strong>${moneyText(total)}</strong></div>
         ${bsTotal ? `<div class="pos-invoice__row pos-invoice__row--bs"><span>En Bolívares (BCV)</span><strong>${bsTotal}</strong></div>` : ''}
       </div>
       <div class="pos-stage-cards" role="group" aria-label="Cambiar estado rápido">
@@ -992,6 +1059,7 @@
       </div>
       <div class="pos-invoice__actions">
         ${stage !== 'ready' && stage !== 'delivered' ? `<button type="button" class="btn btn--ready btn--wide" data-act="markOrderReady" data-order-id="${id}">✓ ¡Marcar Orden Lista!</button>` : ''}
+        <button type="button" class="btn btn--small btn--wide" data-act="editOrderModal" data-order-id="${id}">✏️ Editar pedido / agregar delivery</button>
         ${wa && phone.length >= 10 ? `<a class="btn btn--wa btn--wide" href="${waUrl(phone, orderMessage(order, wa[0]))}" target="_blank" rel="noopener">${waLabel}</a>` : ''}
         <button type="button" class="btn btn--small btn--wide" data-act="previewOrder" data-order-id="${id}">${confirmed ? '🖨️ Vista previa e imprimir (58mm)' : 'Vista previa de la comanda'}</button>
       </div>
@@ -1026,6 +1094,7 @@
     const directReadyBtn = stage === 'confirmed' ? `<button type="button" class="btn btn--ready btn--small" data-act="markOrderReady" data-order-id="${id}">✓ ¡Orden lista!</button>` : '';
     const printBtn = confirmed ? `<button type="button" class="btn btn--small" data-act="previewOrder" data-order-id="${id}">Vista previa e imprimir</button>` : '';
     const copyBtn = `<button type="button" class="btn btn--small" data-act="copyOrderSummary" data-order-id="${id}">Copiar cobro</button>`;
+    const editBtn = `<button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${id}">✏️ Editar / Delivery</button>`;
     const selectBtn = `<button type="button" class="btn btn--small btn--ghost" data-act="selectOrder" data-order-id="${id}">${isSelected ? 'En resumen →' : 'Ver resumen'}</button>`;
     const cancelBtn = ['pending', 'confirmed', 'preparing', 'ready'].includes(stage) ? `<button type="button" class="btn btn--danger" data-act="cancelOrder" data-order-id="${id}">Cancelar</button>` : '';
     const reopenBtn = stage === 'cancelled' ? `<button type="button" class="btn btn--small" data-act="reopenOrder" data-order-id="${id}">Reactivar</button>` : '';
@@ -1034,13 +1103,14 @@
     const waitMinutes = order.createdAt ? Math.round((Date.now() - new Date(order.createdAt).getTime()) / 60000) : 0;
     const urgentChip = stage === 'pending' && waitMinutes >= 10 ? `<span class="chip chip--urgent">⏱ ${esc(timeAgo(order.createdAt))}</span>` : '';
     const rsvChip = order.isReservation && order.reservationDay ? `<span class="chip chip--prep">📅 Reserva: ${esc(order.reservationDay)}${order.reservationTime ? ` · ${esc(order.reservationTime)}` : ''}</span>` : '';
-    return `<article class="item order-card order-card--${stage}${isSelected ? ' is-selected' : ''}"><div class="order-head"><div><h3>${esc(order.id || 'Comanda')}</h3><p class="muted">${dateTime(order.createdAt)} · ${esc(timeAgo(order.createdAt))} · ${isPickup ? 'Retiro' : 'Delivery'}</p></div><div class="order-head__chips">${rsvChip}${urgentChip}<span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div></div>
+    const srcChip = `<span class="pmeta">${esc(sourceLabel(order.source))}</span>`;
+    return `<article class="item order-card order-card--${stage}${isSelected ? ' is-selected' : ''}"><div class="order-head"><div><h3>${esc(order.id || 'Comanda')} ${srcChip}</h3><p class="muted">${dateTime(order.createdAt)} · ${esc(timeAgo(order.createdAt))} · ${isPickup ? 'Para llevar / Retiro' : '🛵 Delivery externo'}</p></div><div class="order-head__chips">${rsvChip}${urgentChip}<span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div></div>
       ${confirmed ? orderProgress(order, stage) : ''}
       <div class="order-customer"><strong>${esc(order.name)}</strong> · ${telLink}${order.address ? `<br>${esc(order.address)} · ${esc(order.sector || '')}${mapLink}` : ''}${order.reference ? `<br>Referencia: ${esc(order.reference)}` : ''}</div>
       <div class="order-items">${items || '<p class="muted">No hay detalle de productos.</p>'}</div>
-      <div class="order-totals"><span>Productos</span><strong>${moneyText(order.productsTotal ?? (Number(order.total || 0) + Number(order.discount || 0)))}</strong>${Number(order.discount) > 0 ? `<span>Cupón ${esc(order.couponCode || '')}</span><strong>-${moneyText(order.discount)}</strong>` : ''}<span>Subtotal</span><strong>${moneyText(order.total ?? order.productsTotal)}</strong>${hasTotal(order) ? `<span>Delivery</span><strong>${moneyText(order.deliveryFeeUSD || 0)}</strong><span>Total confirmado</span><strong>${moneyText(order.finalTotalUSD)}</strong>` : ''}</div>
+      <div class="order-totals"><span>💰 Ingreso Neto Cochi (Productos)</span><strong>${moneyText(order.total ?? order.productsTotal)}</strong>${Number(order.discount) > 0 ? `<span>Cupón ${esc(order.couponCode || '')}</span><strong>-${moneyText(order.discount)}</strong>` : ''}${hasTotal(order) || !isPickup ? `<span>🛵 Servicio Delivery Externo (Aparte)</span><strong>${isPickup ? '$0.00' : (hasTotal(order) ? moneyText(order.deliveryFeeUSD || 0) : 'Por confirmar')}</strong>` : ''}${hasTotal(order) ? `<span>🧾 Total cobrado al cliente</span><strong>${moneyText(order.finalTotalUSD)}</strong>` : ''}</div>
       ${order.notes ? `<p class="preview"><strong>Notas:</strong> ${esc(order.notes)}</p>` : ''}${stage === 'cancelled' && order.cancelReason ? `<p class="preview"><strong>Motivo de cancelación:</strong> ${esc(order.cancelReason)}</p>` : ''}
-      ${feeBox}<div class="item__bar">${directReadyBtn}${nextBtn}${waBtn}${printBtn}${copyBtn}${selectBtn}${reopenBtn}${cancelBtn}</div></article>`;
+      ${feeBox}<div class="item__bar">${directReadyBtn}${nextBtn}${editBtn}${waBtn}${printBtn}${copyBtn}${selectBtn}${reopenBtn}${cancelBtn}</div></article>`;
   }
   async function changeStatus(id, status, reason = '') {
     const result = await api(`orders/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ status, reason }) });
@@ -1195,6 +1265,377 @@
     return url;
   }
 
+  /* ---------- Modal de Registro Manual y Edición (Pedidos y Clientes) ---------- */
+  function defaultEditorDate() {
+    if (tab === 'estadisticas') {
+      if (salesReportPeriod === 'ayer') return yesterday();
+      if (salesReportPeriod === 'fecha' && salesCustomDate) return salesCustomDate;
+    }
+    if (tab === 'clientes') {
+      if (customerExportFilter === 'yesterday') return yesterday();
+      if (customerExportFilter === 'custom_date' && customerCustomDate) return customerCustomDate;
+    }
+    return today();
+  }
+
+  function closeEditorModal() {
+    editorState = null;
+    const modal = $('#editorModal');
+    if (modal) modal.hidden = true;
+  }
+
+  function openOrderEditor({ order = null, presetDate = '', presetCustomer = null } = {}) {
+    const isEdit = Boolean(order && order.id);
+    const createdDate = isEdit && order.createdAt ? orderDay(order.createdAt) : (presetDate || defaultEditorDate());
+    let createdTime = '19:30';
+    if (isEdit && order.createdAt) {
+      const d = new Date(new Date(order.createdAt).getTime() - 4 * 3600000);
+      if (!Number.isNaN(d.getTime())) {
+        createdTime = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+      }
+    }
+    const firstDish = (data?.products || []).find(p => p.is_visible !== false && !p.is_coming_soon) || data?.products?.[0];
+    const items = isEdit && Array.isArray(order.items) && order.items.length
+      ? order.items.map(it => ({
+          slug: it.slug || 'manual',
+          name: it.name || '',
+          quantity: Math.max(1, Number(it.quantity) || 1),
+          unitPrice: round2(Number(it.unitPrice ?? (Number(it.lineTotal || 0) / Math.max(1, Number(it.quantity) || 1))) || 0),
+          optionsText: it.optionsText || ''
+        }))
+      : [{
+          slug: firstDish?.slug || 'manual',
+          name: firstDish?.name || 'Combo / Pedido Cochi',
+          quantity: 1,
+          unitPrice: round2(Number(firstDish?.price_usd) || 10),
+          optionsText: ''
+        }];
+
+    editorState = {
+      kind: 'order',
+      isEdit,
+      id: isEdit ? order.id : '',
+      source: isEdit ? (order.source || 'web') : 'whatsapp',
+      customDate: createdDate,
+      customTime: createdTime,
+      status: isEdit ? stageOf(order) : 'ready',
+      name: isEdit ? (order.name || '') : (presetCustomer?.name || ''),
+      phone: isEdit ? (order.phone || '') : (presetCustomer?.phone || ''),
+      email: isEdit ? (order.email || '') : (presetCustomer?.email || ''),
+      mode: isEdit ? (order.mode === 'pickup' ? 'pickup' : 'delivery') : (presetCustomer?.address || presetCustomer?.sector ? 'delivery' : 'pickup'),
+      deliveryFeeUSD: isEdit ? (order.mode === 'pickup' ? 0 : round2(Number(order.deliveryFeeUSD) || 0)) : 0,
+      deliveryPartner: isEdit ? (order.deliveryPartner || 'Servicio de delivery externo') : 'Servicio de delivery externo',
+      sector: isEdit ? (order.sector || '') : (presetCustomer?.sector || ''),
+      address: isEdit ? (order.address || '') : (presetCustomer?.address || ''),
+      reference: isEdit ? (order.reference || '') : (presetCustomer?.reference || ''),
+      discount: isEdit ? round2(Number(order.discount) || 0) : 0,
+      couponCode: isEdit ? (order.couponCode || '') : '',
+      notes: isEdit ? (order.notes || '') : '',
+      marketingConsent: true,
+      items
+    };
+    renderOrderEditorModal();
+  }
+
+  function syncOrderEditorDomToState() {
+    if (!editorState || editorState.kind !== 'order') return;
+    const modal = $('#editorModal');
+    if (!modal || modal.hidden) return;
+    const val = id => modal.querySelector(`#${id}`)?.value;
+    if (val('edOrdSource') !== undefined) editorState.source = val('edOrdSource');
+    if (val('edOrdDate') !== undefined) editorState.customDate = val('edOrdDate');
+    if (val('edOrdTime') !== undefined) editorState.customTime = val('edOrdTime');
+    if (val('edOrdStatus') !== undefined) editorState.status = val('edOrdStatus');
+    if (val('edOrdName') !== undefined) editorState.name = val('edOrdName');
+    if (val('edOrdPhone') !== undefined) editorState.phone = val('edOrdPhone');
+    if (val('edOrdEmail') !== undefined) editorState.email = val('edOrdEmail');
+    if (val('edOrdMode') !== undefined) editorState.mode = val('edOrdMode');
+    if (val('edOrdFee') !== undefined) editorState.deliveryFeeUSD = Math.max(0, round2(Number(val('edOrdFee')) || 0));
+    if (val('edOrdPartner') !== undefined) editorState.deliveryPartner = val('edOrdPartner');
+    if (val('edOrdSector') !== undefined) editorState.sector = val('edOrdSector');
+    if (val('edOrdAddress') !== undefined) editorState.address = val('edOrdAddress');
+    if (val('edOrdRef') !== undefined) editorState.reference = val('edOrdRef');
+    if (val('edOrdDiscount') !== undefined) editorState.discount = Math.max(0, round2(Number(val('edOrdDiscount')) || 0));
+    if (val('edOrdNotes') !== undefined) editorState.notes = val('edOrdNotes');
+    const consentEl = modal.querySelector('#edOrdConsent');
+    if (consentEl) editorState.marketingConsent = consentEl.checked;
+    modal.querySelectorAll('[data-ed-item-row]').forEach(row => {
+      const idx = Number(row.dataset.edItemRow);
+      const it = editorState.items[idx];
+      if (!it) return;
+      const q = row.querySelector('[data-ed-item="qty"]');
+      const n = row.querySelector('[data-ed-item="name"]');
+      const p = row.querySelector('[data-ed-item="price"]');
+      const o = row.querySelector('[data-ed-item="opts"]');
+      if (q) it.quantity = Math.max(1, Number(q.value) || 1);
+      if (n) it.name = n.value;
+      if (p) it.unitPrice = Math.max(0, round2(Number(p.value) || 0));
+      if (o) it.optionsText = o.value;
+    });
+  }
+
+  function computeEditorOrderTotals() {
+    if (!editorState || editorState.kind !== 'order') return { productsSubtotal: 0, discount: 0, cochiNet: 0, deliveryFee: 0, finalTotal: 0, rate: 0 };
+    const productsSubtotal = round2(editorState.items.reduce((sum, it) => sum + (Math.max(1, Number(it.quantity) || 1) * Math.max(0, Number(it.unitPrice) || 0)), 0));
+    const discount = Math.min(productsSubtotal, Math.max(0, round2(Number(editorState.discount) || 0)));
+    const cochiNet = round2(Math.max(0, productsSubtotal - discount));
+    const deliveryFee = editorState.mode === 'pickup' ? 0 : Math.max(0, round2(Number(editorState.deliveryFeeUSD) || 0));
+    const finalTotal = round2(cochiNet + deliveryFee);
+    const rate = Number(data?.settings?.usdToVes) || 0;
+    return { productsSubtotal, discount, cochiNet, deliveryFee, finalTotal, rate };
+  }
+
+  function refreshOrderEditorTotals() {
+    syncOrderEditorDomToState();
+    const box = $('#editorTotalsBox');
+    if (!box || !editorState) return;
+    const t = computeEditorOrderTotals();
+    box.innerHTML = `
+      <div class="editor-totals-grid">
+        <div class="editor-total-card editor-total-card--net">
+          <span>💰 Ingreso Neto Cochi (Comida / Productos)</span>
+          <strong>${moneyText(t.cochiNet)}</strong>
+          <small>${t.discount > 0 ? `Subtotal $${money(t.productsSubtotal)} − Desc. $${money(t.discount)}` : '100% venta propia de Cochi'}</small>
+        </div>
+        <div class="editor-total-card editor-total-card--delivery">
+          <span>🛵 Servicio de Delivery Externo (Aparte)</span>
+          <strong>${editorState.mode === 'pickup' ? '$0.00 (Sin delivery)' : moneyText(t.deliveryFee)}</strong>
+          <small>${editorState.mode === 'pickup' ? 'Para llevar / Retiró en local' : esc(editorState.deliveryPartner || 'Servicio de delivery externo')}</small>
+        </div>
+        <div class="editor-total-card editor-total-card--grand">
+          <span>🧾 Total Cobrado al Cliente</span>
+          <strong>${moneyText(t.finalTotal)}</strong>
+          <small>${t.rate > 0 ? `Bs. ${fmtBs(t.finalTotal * t.rate)} (Tasa Bs. ${money(t.rate)})` : 'Sin tasa BCV'}</small>
+        </div>
+      </div>`;
+  }
+
+  function renderOrderEditorModal() {
+    if (!editorState || editorState.kind !== 'order') return;
+    const modal = $('#editorModal');
+    const title = $('#editorModalTitle');
+    const body = $('#editorModalBody');
+    const foot = $('#editorModalFoot');
+    if (!modal || !title || !body || !foot) return;
+
+    title.textContent = editorState.isEdit
+      ? `✏️ Editar pedido / comanda ${editorState.id}`
+      : '➕ Registrar venta / cliente (WhatsApp, Llamada o Mostrador)';
+
+    const menuOptions = (data?.products || []).map(p => `<option value="${esc(p.slug)}">${esc(p.name)} — $${money(p.price_usd)} (${esc(p.category)})</option>`).join('');
+
+    const itemsRows = editorState.items.map((it, idx) => `
+      <div class="editor-item-row" data-ed-item-row="${idx}">
+        <label class="editor-item-col editor-item-col--qty"><span>Cant.</span><input class="in" type="number" min="1" max="99" step="1" data-ed-item="qty" value="${Number(it.quantity) || 1}"></label>
+        <label class="editor-item-col editor-item-col--name"><span>Plato / Producto pedido</span><input class="in" type="text" data-ed-item="name" value="${esc(it.name)}" placeholder="Ej: Arroz Megabox"></label>
+        <label class="editor-item-col editor-item-col--price"><span>Precio unit. USD</span><input class="in" type="number" min="0" max="999" step="0.01" data-ed-item="price" value="${Number(it.unitPrice || 0).toFixed(2)}"></label>
+        <label class="editor-item-col editor-item-col--opts"><span>Opciones / Nota</span><input class="in" type="text" data-ed-item="opts" value="${esc(it.optionsText || '')}" placeholder="Opcional: salsa, bebida..."></label>
+        <button type="button" class="btn btn--s btn--bad editor-item-del" data-act="editorRemoveItem" data-idx="${idx}" title="Quitar plato" ${editorState.items.length <= 1 ? 'disabled' : ''}>✕</button>
+      </div>
+    `).join('');
+
+    body.innerHTML = `
+      <div class="editor-modal-form">
+        <div class="note">
+          <strong>💡 Registro completo y corrección rápida:</strong>
+          ${editorState.isEdit
+            ? 'Puedes corregir cualquier dato de esta comanda: agregarle el <strong>delivery externo</strong> si faltó colocarlo, cambiar la fecha (por ejemplo a <strong>Ayer</strong>), ajustar los platos o editar el teléfono del cliente.'
+            : 'Registra aquí a los clientes que pidieron por <strong>WhatsApp directo</strong>, <strong>llamada</strong> o <strong>en persona en mostrador</strong> (hoy, <strong>ayer</strong> o cualquier día). El pedido se sumará al Reporte de Ventas y el cliente quedará guardado automáticamente en la Base de Datos de Clientes para exportar a Excel o PDF.'}
+        </div>
+
+        <div class="g3">
+          <div class="f">
+            <label for="edOrdSource">Canal por donde pidió</label>
+            <select id="edOrdSource" class="in">
+              <option value="whatsapp"${editorState.source === 'whatsapp' ? ' selected' : ''}>💬 WhatsApp directo</option>
+              <option value="llamada"${editorState.source === 'llamada' ? ' selected' : ''}>📞 Llamada telefónica</option>
+              <option value="mostrador"${editorState.source === 'mostrador' ? ' selected' : ''}>🏪 En persona / Mostrador</option>
+              <option value="web"${editorState.source === 'web' ? ' selected' : ''}>🌐 Menú Web</option>
+            </select>
+          </div>
+          <div class="f">
+            <label for="edOrdDate">Fecha del pedido (Hoy, Ayer u otra)</label>
+            <div class="row">
+              <input id="edOrdDate" class="in" type="date" value="${esc(editorState.customDate)}">
+              <button type="button" class="btn btn--s${editorState.customDate === today() ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${today()}">Hoy</button>
+              <button type="button" class="btn btn--s${editorState.customDate === yesterday() ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${yesterday()}">📆 Ayer</button>
+            </div>
+          </div>
+          <div class="f">
+            <label for="edOrdTime">Hora y Estado</label>
+            <div class="row">
+              <input id="edOrdTime" class="in" type="time" value="${esc(editorState.customTime)}" style="max-width:125px">
+              <select id="edOrdStatus" class="in">
+                <option value="ready"${editorState.status === 'ready' ? ' selected' : ''}>✓ Listo / Entregado</option>
+                <option value="confirmed"${editorState.status === 'confirmed' ? ' selected' : ''}>Confirmado</option>
+                <option value="preparing"${editorState.status === 'preparing' ? ' selected' : ''}>En preparación</option>
+                <option value="pending"${editorState.status === 'pending' ? ' selected' : ''}>Pendiente</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="editor-section">
+          <h4>👤 Datos del Cliente</h4>
+          <div class="g3">
+            <div class="f"><label for="edOrdName">Nombre y Apellido *</label><input id="edOrdName" class="in" value="${esc(editorState.name)}" placeholder="Ej: María Pérez"></div>
+            <div class="f"><label for="edOrdPhone">Teléfono WhatsApp *</label><input id="edOrdPhone" class="in" value="${esc(editorState.phone)}" placeholder="Ej: 0412-1234567"></div>
+            <div class="f"><label for="edOrdEmail">Correo (opcional)</label><input id="edOrdEmail" class="in" type="email" value="${esc(editorState.email)}" placeholder="cliente@correo.com"></div>
+          </div>
+          <label class="chk" style="margin-top:4px"><input id="edOrdConsent" type="checkbox" ${editorState.marketingConsent ? 'checked' : ''}>Incluir en la lista autorizada de WhatsApp al exportar clientes</label>
+        </div>
+
+        <div class="editor-section editor-section--delivery">
+          <div class="row" style="justify-content:space-between;align-items:center">
+            <h4>🛵 Modalidad y Servicio de Delivery Externo (Aparte de Cochi)</h4>
+            <span class="badge ${editorState.mode === 'delivery' ? 'badge--warn' : 'badge--ok'}">${editorState.mode === 'delivery' ? '🛵 Con Delivery Externo (Aparte)' : '🛍️ Para llevar / Retiro en local'}</span>
+          </div>
+          <div class="g3" style="margin-top:8px">
+            <div class="f">
+              <label for="edOrdMode">¿Tuvo delivery o fue para llevar / retiro?</label>
+              <select id="edOrdMode" class="in">
+                <option value="pickup"${editorState.mode === 'pickup' ? ' selected' : ''}>🛍️ Para llevar / Retiró en local ($0 delivery)</option>
+                <option value="delivery"${editorState.mode === 'delivery' ? ' selected' : ''}>🛵 Con Servicio de Delivery Externo (Servicio aparte)</option>
+              </select>
+            </div>
+            <div class="f">
+              <label for="edOrdFee">Costo del Delivery Externo (USD)</label>
+              <div class="row">
+                <input id="edOrdFee" class="in" type="number" min="0" max="999" step="0.5" value="${Number(editorState.deliveryFeeUSD || 0).toFixed(2)}" ${editorState.mode === 'pickup' ? 'disabled' : ''}>
+                ${[1, 2, 3, 4, 5].map(v => `<button type="button" class="btn btn--s" data-act="editorFeePreset" data-fee="${v}">+$${v}</button>`).join('')}
+              </div>
+              <span class="hint">Si le faltó el delivery a una orden, toca <strong>+$2</strong>, <strong>+$3</strong>, etc. y cambiará automáticamente a Delivery Externo.</span>
+            </div>
+            <div class="f">
+              <label for="edOrdPartner">Servicio / Motorizado externo</label>
+              <input id="edOrdPartner" class="in" value="${esc(editorState.deliveryPartner)}" placeholder="Servicio de delivery externo" ${editorState.mode === 'pickup' ? 'disabled' : ''}>
+            </div>
+          </div>
+          <div class="g3" style="margin-top:8px">
+            <div class="f"><label for="edOrdSector">Sector / Zona</label><input id="edOrdSector" class="in" value="${esc(editorState.sector)}" placeholder="Ej: Las Mercedes / Centro"></div>
+            <div class="f"><label for="edOrdAddress">Dirección de entrega</label><input id="edOrdAddress" class="in" value="${esc(editorState.address)}" placeholder="Calle, edificio o casa"></div>
+            <div class="f"><label for="edOrdRef">Punto de referencia</label><input id="edOrdRef" class="in" value="${esc(editorState.reference)}" placeholder="Frente a..."></div>
+          </div>
+        </div>
+
+        <div class="editor-section">
+          <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+            <h4>🍔 Todo lo que pidió (Platos y Productos de Cochi)</h4>
+            <div class="row">
+              <select id="editorDishSelect" class="in" style="min-width:220px;max-width:310px">${menuOptions}</select>
+              <button type="button" class="btn btn--s btn--red" data-act="editorAddDish">+ Agregar del menú</button>
+              <button type="button" class="btn btn--s" data-act="editorAddCustomItem">+ Fila manual</button>
+            </div>
+          </div>
+          <div class="editor-items-list">${itemsRows}</div>
+          <div class="g2" style="margin-top:10px">
+            <div class="f"><label for="edOrdDiscount">Descuento aplicado (USD, opcional)</label><input id="edOrdDiscount" class="in" type="number" min="0" max="999" step="0.01" value="${Number(editorState.discount || 0).toFixed(2)}"></div>
+            <div class="f"><label for="edOrdNotes">Notas del pedido (opcional)</label><input id="edOrdNotes" class="in" value="${esc(editorState.notes)}" placeholder="Ej: Pagó por Pago Móvil / Pidió por WhatsApp ayer"></div>
+          </div>
+        </div>
+
+        <div id="editorTotalsBox"></div>
+      </div>`;
+
+    foot.innerHTML = `
+      <div class="row" style="justify-content:space-between;width:100%">
+        <div>
+          ${editorState.isEdit ? `<button type="button" class="btn btn--bad" data-act="deleteOrderFromEditor">🗑️ Eliminar pedido</button>` : ''}
+        </div>
+        <div class="row">
+          <button type="button" class="btn" data-act="closeEditorModal">Cancelar</button>
+          <button type="button" class="btn btn--red" data-act="saveOrderEditor">${editorState.isEdit ? '💾 Guardar cambios del pedido' : '✓ Guardar venta y cliente'}</button>
+        </div>
+      </div>`;
+
+    modal.hidden = false;
+    refreshOrderEditorTotals();
+  }
+
+  function openCustomerEditor(customer = null) {
+    const isEdit = Boolean(customer && customer.id);
+    const lastOrder = isEdit && Array.isArray(customer.orders) && customer.orders.length ? customer.orders[0] : null;
+    const defaultDate = isEdit
+      ? (lastOrder?.createdAt ? orderDay(lastOrder.createdAt) : (customer.updatedAt ? orderDay(customer.updatedAt) : today()))
+      : defaultEditorDate();
+
+    editorState = {
+      kind: 'customer',
+      isEdit,
+      id: isEdit ? customer.id : '',
+      name: isEdit ? (customer.name || '') : '',
+      phone: isEdit ? (customer.phone || '') : '',
+      email: isEdit ? (customer.email || '') : '',
+      source: isEdit ? (customer.source || lastOrder?.source || 'whatsapp') : 'whatsapp',
+      customDate: defaultDate,
+      sector: isEdit ? (customer.sector || '') : '',
+      address: isEdit ? (customer.address || '') : '',
+      reference: isEdit ? (customer.reference || '') : '',
+      marketingConsent: isEdit ? Boolean(customer.marketingConsent) : true
+    };
+    renderCustomerEditorModal();
+  }
+
+  function renderCustomerEditorModal() {
+    if (!editorState || editorState.kind !== 'customer') return;
+    const modal = $('#editorModal');
+    const title = $('#editorModalTitle');
+    const body = $('#editorModalBody');
+    const foot = $('#editorModalFoot');
+    if (!modal || !title || !body || !foot) return;
+
+    title.textContent = editorState.isEdit
+      ? `✏️ Editar ficha del cliente: ${editorState.name}`
+      : '👤 Agregar ficha de cliente (WhatsApp, Llamada o Mostrador)';
+
+    body.innerHTML = `
+      <div class="editor-modal-form">
+        <div class="note">
+          <strong>💡 Consejo:</strong> Aquí puedes corregir el nombre, teléfono, dirección, canal o fecha del cliente.
+          ${!editorState.isEdit ? 'Si además quieres anotar <strong>qué platos pidió, cuánto pagó y si tuvo delivery</strong>, toca el botón <strong>"Registrar con su pedido y monto"</strong> abajo.' : ''}
+        </div>
+        <div class="g2">
+          <div class="f"><label for="edCustName">Nombre y Apellido *</label><input id="edCustName" class="in" value="${esc(editorState.name)}" placeholder="Ej: Carlos Rodríguez"></div>
+          <div class="f"><label for="edCustPhone">Teléfono WhatsApp *</label><input id="edCustPhone" class="in" value="${esc(editorState.phone)}" placeholder="Ej: 0414-9876543"></div>
+          <div class="f">
+            <label for="edCustSource">Canal de contacto</label>
+            <select id="edCustSource" class="in">
+              <option value="whatsapp"${editorState.source === 'whatsapp' ? ' selected' : ''}>💬 WhatsApp directo</option>
+              <option value="llamada"${editorState.source === 'llamada' ? ' selected' : ''}>📞 Llamada telefónica</option>
+              <option value="mostrador"${editorState.source === 'mostrador' ? ' selected' : ''}>🏪 En persona / Mostrador</option>
+              <option value="web"${editorState.source === 'web' ? ' selected' : ''}>🌐 Menú Web</option>
+            </select>
+          </div>
+          <div class="f">
+            <label for="edCustDate">Fecha en que pidió / se registró</label>
+            <div class="row">
+              <input id="edCustDate" class="in" type="date" value="${esc(editorState.customDate)}">
+              <button type="button" class="btn btn--s${editorState.customDate === today() ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${today()}">Hoy</button>
+              <button type="button" class="btn btn--s${editorState.customDate === yesterday() ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${yesterday()}">📆 Ayer</button>
+            </div>
+          </div>
+          <div class="f"><label for="edCustEmail">Correo electrónico (opcional)</label><input id="edCustEmail" class="in" type="email" value="${esc(editorState.email)}" placeholder="cliente@correo.com"></div>
+          <div class="f"><label for="edCustSector">Sector / Zona</label><input id="edCustSector" class="in" value="${esc(editorState.sector)}" placeholder="Ej: Centro / Este"></div>
+          <div class="f"><label for="edCustAddress">Dirección</label><input id="edCustAddress" class="in" value="${esc(editorState.address)}" placeholder="Calle, casa o edificio"></div>
+          <div class="f"><label for="edCustRef">Punto de referencia</label><input id="edCustRef" class="in" value="${esc(editorState.reference)}" placeholder="Referencia de ubicación"></div>
+        </div>
+        <label class="chk" style="margin-top:8px"><input id="edCustConsent" type="checkbox" ${editorState.marketingConsent ? 'checked' : ''}>Autorizado para recibir promociones por WhatsApp</label>
+      </div>`;
+
+    foot.innerHTML = `
+      <div class="row" style="justify-content:space-between;width:100%">
+        <div>
+          <button type="button" class="btn btn--s" data-act="switchCustomerToOrderEditor">🍔 Registrar con su pedido y monto</button>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" data-act="closeEditorModal">Cancelar</button>
+          <button type="button" class="btn btn--red" data-act="saveCustomerEditor">💾 Guardar cliente</button>
+        </div>
+      </div>`;
+
+    modal.hidden = false;
+  }
+
   /* ---------- Acciones ---------- */
   const ACTIONS = {
     logout: async () => { await api('logout', { method: 'POST', body: '{}' }).catch(() => {}); location.reload(); },
@@ -1306,25 +1747,32 @@
     },
     async reopenOrder(el) { const order = orders.find(o => String(o.id) === el.dataset.orderId); if (order) await changeStatus(order.id, hasTotal(order) ? 'confirmed' : 'pending'); },
     exportOrders() {
-      const rows = [['Número', 'Fecha', 'Estado', 'Cliente', 'Teléfono', 'Modalidad', 'Dirección', 'Sector', 'Productos', 'Subtotal USD', 'Descuento USD', 'Cupón', 'Delivery USD', 'Total USD', 'Notas']];
-      orders.forEach(o => rows.push([o.id, dateTime(o.createdAt), stageLabel(o), o.name, o.phone, o.mode === 'pickup' ? 'Retiro' : 'Delivery', o.address || '', o.sector || '', (o.items || []).map(it => `${it.quantity} x ${it.name}`).join(', '), csvNumber(o.total), csvNumber(o.discount), o.couponCode || '', hasTotal(o) ? csvNumber(o.deliveryFeeUSD) : '', hasTotal(o) ? csvNumber(o.finalTotalUSD) : '', o.notes || '']));
+      const rows = [['Número', 'Fecha', 'Canal', 'Estado', 'Cliente', 'Teléfono', 'Modalidad', 'Dirección', 'Sector', 'Productos', 'Ingreso Neto Cochi (Productos USD)', 'Descuento USD', 'Cupón', 'Servicio Delivery Externo (Aparte USD)', 'Total Cobrado al Cliente USD', 'Notas']];
+      orders.forEach(o => rows.push([o.id, dateTime(o.createdAt), sourceLabel(o.source), stageLabel(o), o.name, o.phone, o.mode === 'pickup' ? 'Para llevar / Retiro' : 'Delivery Externo (Aparte)', o.address || '', o.sector || '', (o.items || []).map(it => `${it.quantity} x ${it.name}`).join(', '), csvNumber(o.total ?? o.productsTotal), csvNumber(o.discount), o.couponCode || '', o.mode === 'pickup' ? '0,00' : (hasTotal(o) ? csvNumber(o.deliveryFeeUSD) : ''), hasTotal(o) ? csvNumber(o.finalTotalUSD) : csvNumber(o.total), o.notes || '']));
       downloadCsv(`cochi-comandas-${today()}.csv`, rows); toast(`Se descargaron ${orders.length} comandas.`);
     },
     exportCustomers() {
       const listToExport = filteredExportCustomers();
-      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
-      const rows = [['Nombre y Apellido', 'Teléfono Original', 'Teléfono Internacional (+58)', 'Correo', 'Sector', 'Dirección', 'Referencia', 'Pedidos', 'Total Gastado USD', 'Primer pedido', 'Último pedido', 'Platos pedidos', 'Autorizó WhatsApp']];
+      const validOrders = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o));
+      const netCochi = c => validOrders(c).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
+      const spent = c => validOrders(c).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const rows = [['Nombre y Apellido', 'Teléfono Original', 'Teléfono Internacional (+58)', 'Canal de Origen', 'Correo', 'Sector', 'Dirección', 'Referencia', 'Pedidos', 'Ingreso Neto Cochi (Productos USD)', 'Delivery Externo (Aparte USD)', 'Total Cobrado al Cliente USD', 'Primer pedido', 'Último pedido / Fecha', 'Platos pedidos', 'Autorizó WhatsApp']];
       listToExport.forEach(c => {
         const list = Array.isArray(c.orders) ? c.orders : [];
         const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}x ${it.name}`)))].slice(0, 12).join(' | ');
-        rows.push([c.name, c.phone, `+${waPhone(c.phone)}`, c.email || '', c.sector || '', c.address || '', c.reference || '', list.length, csvNumber(spent(c)), list.length ? dateTime(list[list.length - 1].createdAt) : '', list[0] ? dateTime(list[0].createdAt) : '', itemsSummary, c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No']);
+        rows.push([c.name, c.phone, `+${waPhone(c.phone)}`, sourceLabel(c.source || list[0]?.source), c.email || '', c.sector || '', c.address || '', c.reference || '', list.length, csvNumber(netCochi(c)), csvNumber(extDelivery(c)), csvNumber(spent(c)), list.length ? dateTime(list[list.length - 1].createdAt) : '', list[0] ? dateTime(list[0].createdAt) : (c.updatedAt ? dateTime(c.updatedAt) : ''), itemsSummary, c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No']);
       });
-      downloadCsv(`cochi-clientes-${today()}.csv`, rows); toast(`Se descargaron ${listToExport.length} clientes en CSV.`);
+      const filterSlug = customerExportFilter === 'yesterday' ? `ayer-${yesterday()}` : (customerExportFilter === 'today' ? `hoy-${today()}` : (customerExportFilter === 'custom_date' && customerCustomDate ? customerCustomDate : today()));
+      downloadCsv(`cochi-clientes-${filterSlug}.csv`, rows); toast(`Se descargaron ${listToExport.length} clientes en CSV.`);
     },
     exportCustomersExcel() {
       const listToExport = filteredExportCustomers();
       if (!listToExport.length) { toast('No hay clientes con este filtro para exportar.', true); return; }
-      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const validOrders = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o));
+      const netCochi = c => validOrders(c).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
+      const spent = c => validOrders(c).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
       const trs = listToExport.map((c, idx) => {
         const list = Array.isArray(c.orders) ? c.orders : [];
         const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}x ${it.name}`)))].slice(0, 15).join(', ');
@@ -1333,21 +1781,25 @@
           <td>${esc(c.name)}</td>
           <td style="mso-number-format:'\\@'">+${esc(waPhone(c.phone))}</td>
           <td style="mso-number-format:'\\@'">${esc(c.phone)}</td>
+          <td>${esc(sourceLabel(c.source || list[0]?.source))}</td>
           <td>${esc(c.email || '')}</td>
           <td>${esc(c.sector || '')}</td>
           <td>${esc(c.address || '')}</td>
           <td>${esc(c.reference || '')}</td>
           <td>${list.length}</td>
-          <td>${money(spent(c))}</td>
+          <td>${money(netCochi(c))}</td>
+          <td>${money(extDelivery(c))}</td>
+          <td><strong>${money(spent(c))}</strong></td>
           <td>${list.length ? esc(dateTime(list[list.length - 1].createdAt)) : ''}</td>
-          <td>${list[0] ? esc(dateTime(list[0].createdAt)) : ''}</td>
+          <td>${list[0] ? esc(dateTime(list[0].createdAt)) : (c.updatedAt ? esc(dateTime(c.updatedAt)) : '')}</td>
           <td>${esc(itemsSummary)}</td>
           <td>${c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No'}</td>
         </tr>`;
       }).join('');
-      const html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px}th{background:#eb140c;color:#ffffff;font-weight:bold;padding:8px;border:1px solid #cccccc}td{padding:6px 8px;border:1px solid #dddddd}</style></head><body><table><thead><tr><th>#</th><th>Nombre y Apellido</th><th>Teléfono Internacional (+58)</th><th>Teléfono Original</th><th>Correo Electrónico</th><th>Sector / Zona</th><th>Dirección</th><th>Referencia</th><th>Cantidad de Pedidos</th><th>Total Gastado (USD)</th><th>Primer Pedido</th><th>Último Pedido</th><th>Historial de Platos</th><th>Autorizó WhatsApp</th></tr></thead><tbody>${trs}</tbody></table></body></html>`;
+      const html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px}th{background:#eb140c;color:#ffffff;font-weight:bold;padding:8px;border:1px solid #cccccc}td{padding:6px 8px;border:1px solid #dddddd}</style></head><body><table><thead><tr><th>#</th><th>Nombre y Apellido</th><th>Teléfono Internacional (+58)</th><th>Teléfono Original</th><th>Canal (WhatsApp / Llamada / Mostrador / Web)</th><th>Correo Electrónico</th><th>Sector / Zona</th><th>Dirección</th><th>Referencia</th><th>Cantidad de Pedidos</th><th>Ingreso Neto Cochi (Productos USD)</th><th>Servicio Delivery Externo (Aparte USD)</th><th>Total Cobrado al Cliente (USD)</th><th>Primer Pedido</th><th>Último Pedido / Fecha</th><th>Historial de Platos</th><th>Autorizó WhatsApp</th></tr></thead><tbody>${trs}</tbody></table></body></html>`;
       const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' });
-      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `cochi-base-clientes-${today()}.xls`;
+      const filterSlug = customerExportFilter === 'yesterday' ? `ayer-${yesterday()}` : (customerExportFilter === 'today' ? `hoy-${today()}` : (customerExportFilter === 'custom_date' && customerCustomDate ? customerCustomDate : today()));
+      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `cochi-base-clientes-${filterSlug}.xls`;
       document.body.appendChild(link); link.click();
       setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 500);
       toast(`Archivo Excel descargado con ${listToExport.length} clientes y teléfonos.`);
@@ -1355,20 +1807,26 @@
     exportCustomersPdf() {
       const listToExport = filteredExportCustomers();
       if (!listToExport.length) { toast('No hay clientes con este filtro para exportar en PDF.', true); return; }
-      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const validOrders = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o));
+      const netCochi = c => validOrders(c).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
+      const spent = c => validOrders(c).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
       const totalOrders = listToExport.reduce((sum, c) => sum + (Array.isArray(c.orders) ? c.orders.length : 0), 0);
+      const totalNetCochi = listToExport.reduce((sum, c) => sum + netCochi(c), 0);
+      const totalExtDelivery = listToExport.reduce((sum, c) => sum + extDelivery(c), 0);
       const totalRevenue = listToExport.reduce((sum, c) => sum + spent(c), 0);
+      const filterTitle = customerExportFilter === 'yesterday' ? `Pidieron Ayer (${yesterday()})` : (customerExportFilter === 'today' ? `Pidieron Hoy (${today()})` : (customerExportFilter === 'custom_date' && customerCustomDate ? `Fecha: ${customerCustomDate}` : 'Todos los clientes'));
       const rowsHtml = listToExport.map((c, idx) => {
         const list = Array.isArray(c.orders) ? c.orders : [];
         const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}× ${it.name}`)))].slice(0, 6).join(', ');
         return `<tr>
           <td>${idx + 1}</td>
-          <td><strong>${esc(c.name)}</strong>${c.email ? `<br><small>${esc(c.email)}</small>` : ''}</td>
+          <td><strong>${esc(c.name)}</strong><br><small>${esc(sourceLabel(c.source || list[0]?.source))}</small>${c.email ? `<br><small>${esc(c.email)}</small>` : ''}</td>
           <td><strong>+${esc(waPhone(c.phone))}</strong><br><small>${esc(c.phone)}</small></td>
           <td>${esc(c.sector || '—')}${c.address ? `<br><small>${esc(c.address)}</small>` : ''}</td>
           <td style="text-align:center"><strong>${list.length}</strong></td>
-          <td style="text-align:right"><strong>${moneyText(spent(c))}</strong></td>
-          <td>${list[0] ? esc(dateTime(list[0].createdAt)) : '—'}${itemsSummary ? `<br><small>${esc(itemsSummary)}</small>` : ''}</td>
+          <td style="text-align:right"><strong>${moneyText(netCochi(c))}</strong><br><small>Deliv ext: ${moneyText(extDelivery(c))}</small><br><small>Total: ${moneyText(spent(c))}</small></td>
+          <td>${list[0] ? esc(dateTime(list[0].createdAt)) : (c.updatedAt ? esc(dateTime(c.updatedAt)) : '—')}${itemsSummary ? `<br><small>${esc(itemsSummary)}</small>` : ''}</td>
           <td style="text-align:center">${c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No'}</td>
         </tr>`;
       }).join('');
@@ -1390,15 +1848,15 @@
         .toolbar button{background:#eb140c;color:#fff;border:0;padding:8px 16px;border-radius:99px;font-weight:800;cursor:pointer;font-size:12px}
         @media print{.toolbar{display:none}}
       </style></head><body>
-        <div class="toolbar"><span>📄 Vista lista para guardar como PDF (${listToExport.length} clientes y teléfonos)</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
-        <header class="head"><div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DE BASE DE DATOS DE CLIENTES Y TELÉFONOS</div></div><div style="text-align:right"><div class="sub">Fecha de exportación: ${esc(today())}</div><div class="sub">Registros incluidos: ${listToExport.length}</div></div></header>
+        <div class="toolbar"><span>📄 Vista lista para guardar como PDF (${listToExport.length} clientes · ${esc(filterTitle)})</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
+        <header class="head"><div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DE BASE DE DATOS DE CLIENTES Y TELÉFONOS · ${esc(filterTitle.toUpperCase())}</div></div><div style="text-align:right"><div class="sub">Fecha de exportación: ${esc(today())}</div><div class="sub">Registros incluidos: ${listToExport.length}</div></div></header>
         <section class="stats">
-          <div class="stat"><strong>${listToExport.length}</strong><span>Clientes / Teléfonos</span></div>
-          <div class="stat"><strong>${totalOrders}</strong><span>Pedidos Registrados</span></div>
-          <div class="stat"><strong>${moneyText(totalRevenue)}</strong><span>Monto Acumulado</span></div>
-          <div class="stat"><strong>${listToExport.filter(c => c.marketingConsent && c.marketingChannel !== 'email').length}</strong><span>Autorizaron WhatsApp</span></div>
+          <div class="stat"><strong>${listToExport.length}</strong><span>Clientes (${totalOrders} pedidos)</span></div>
+          <div class="stat"><strong>${moneyText(totalNetCochi)}</strong><span>💰 Ingreso Neto Cochi</span></div>
+          <div class="stat"><strong>${moneyText(totalExtDelivery)}</strong><span>🛵 Delivery Externo (Aparte)</span></div>
+          <div class="stat"><strong>${moneyText(totalRevenue)}</strong><span>🧾 Total Cobrado al Cliente</span></div>
         </section>
-        <table><thead><tr><th>#</th><th>Cliente</th><th>Teléfono (+58)</th><th>Sector / Dirección</th><th>Pedidos</th><th>Total USD</th><th>Último Pedido / Platos</th><th>WhatsApp</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+        <table><thead><tr><th>#</th><th>Cliente / Canal</th><th>Teléfono (+58)</th><th>Sector / Dirección</th><th>Pedidos</th><th>Ingreso Cochi / Delivery Ext.</th><th>Último Pedido / Platos</th><th>WhatsApp</th></tr></thead><tbody>${rowsHtml}</tbody></table>
         <script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script>
       </body></html>`;
       const win = window.open('', '_blank', 'width=960,height=780');
@@ -1570,24 +2028,235 @@
       salesReportPeriod = el.dataset.period || 'hoy';
       render();
     },
+    setCustomerExportFilter(el) {
+      customerExportFilter = el.dataset.filter || 'all';
+      render();
+    },
+    openNewOrderModal(el) {
+      openOrderEditor({ presetDate: el?.dataset?.presetDate || '' });
+    },
+    editOrderModal(el) {
+      const order = orders.find(o => String(o.id) === String(el.dataset.orderId));
+      if (!order) { toast('No se encontró esa comanda para editar.', true); return; }
+      openOrderEditor({ order });
+    },
+    newOrderForCustomer(el) {
+      const cust = customers.find(c => String(c.id) === String(el.dataset.customerId));
+      openOrderEditor({ presetCustomer: cust || null });
+    },
+    openNewCustomerModal() {
+      openCustomerEditor(null);
+    },
+    editCustomerModal(el) {
+      const cust = customers.find(c => String(c.id) === String(el.dataset.customerId));
+      if (!cust) { toast('No se encontró ese cliente.', true); return; }
+      openCustomerEditor(cust);
+    },
+    switchCustomerToOrderEditor() {
+      if (!editorState || editorState.kind !== 'customer') return;
+      const modal = $('#editorModal');
+      const presetCustomer = {
+        name: modal?.querySelector('#edCustName')?.value || editorState.name || '',
+        phone: modal?.querySelector('#edCustPhone')?.value || editorState.phone || '',
+        email: modal?.querySelector('#edCustEmail')?.value || editorState.email || '',
+        sector: modal?.querySelector('#edCustSector')?.value || editorState.sector || '',
+        address: modal?.querySelector('#edCustAddress')?.value || editorState.address || '',
+        reference: modal?.querySelector('#edCustRef')?.value || editorState.reference || ''
+      };
+      const presetDate = modal?.querySelector('#edCustDate')?.value || editorState.customDate || today();
+      const source = modal?.querySelector('#edCustSource')?.value || editorState.source || 'whatsapp';
+      openOrderEditor({ presetDate, presetCustomer });
+      if (editorState) {
+        editorState.source = source;
+        renderOrderEditorModal();
+      }
+    },
+    closeEditorModal() {
+      closeEditorModal();
+    },
+    editorSetDate(el) {
+      if (!editorState) return;
+      const targetDate = el.dataset.date || today();
+      if (editorState.kind === 'order') {
+        syncOrderEditorDomToState();
+        editorState.customDate = targetDate;
+        renderOrderEditorModal();
+      } else if (editorState.kind === 'customer') {
+        const modal = $('#editorModal');
+        if (modal) {
+          editorState.name = modal.querySelector('#edCustName')?.value || editorState.name;
+          editorState.phone = modal.querySelector('#edCustPhone')?.value || editorState.phone;
+          editorState.email = modal.querySelector('#edCustEmail')?.value || editorState.email;
+          editorState.source = modal.querySelector('#edCustSource')?.value || editorState.source;
+          editorState.sector = modal.querySelector('#edCustSector')?.value || editorState.sector;
+          editorState.address = modal.querySelector('#edCustAddress')?.value || editorState.address;
+          editorState.reference = modal.querySelector('#edCustRef')?.value || editorState.reference;
+          editorState.marketingConsent = Boolean(modal.querySelector('#edCustConsent')?.checked);
+        }
+        editorState.customDate = targetDate;
+        renderCustomerEditorModal();
+      }
+    },
+    editorAddDish() {
+      if (!editorState || editorState.kind !== 'order') return;
+      syncOrderEditorDomToState();
+      const sel = $('#editorDishSelect');
+      const prod = (data?.products || []).find(p => p.slug === sel?.value) || data?.products?.[0];
+      if (!prod) return;
+      editorState.items.push({
+        slug: prod.slug,
+        name: prod.name,
+        quantity: 1,
+        unitPrice: round2(Number(prod.price_usd) || 0),
+        optionsText: ''
+      });
+      renderOrderEditorModal();
+    },
+    editorAddCustomItem() {
+      if (!editorState || editorState.kind !== 'order') return;
+      syncOrderEditorDomToState();
+      editorState.items.push({
+        slug: 'manual',
+        name: '',
+        quantity: 1,
+        unitPrice: 5,
+        optionsText: ''
+      });
+      renderOrderEditorModal();
+    },
+    editorRemoveItem(el) {
+      if (!editorState || editorState.kind !== 'order') return;
+      syncOrderEditorDomToState();
+      const idx = Number(el.dataset.idx);
+      if (editorState.items.length <= 1) return;
+      editorState.items.splice(idx, 1);
+      renderOrderEditorModal();
+    },
+    editorFeePreset(el) {
+      if (!editorState || editorState.kind !== 'order') return;
+      syncOrderEditorDomToState();
+      editorState.mode = 'delivery';
+      editorState.deliveryFeeUSD = Math.max(0, round2(Number(el.dataset.fee) || 0));
+      renderOrderEditorModal();
+    },
+    async saveOrderEditor() {
+      if (!editorState || editorState.kind !== 'order') return;
+      syncOrderEditorDomToState();
+      if (!String(editorState.name || '').trim()) {
+        $('#edOrdName')?.focus();
+        throw new Error('Escribe el nombre y apellido del cliente.');
+      }
+      if (!String(editorState.phone || '').trim()) {
+        $('#edOrdPhone')?.focus();
+        throw new Error('Escribe el teléfono WhatsApp del cliente.');
+      }
+      const validItems = editorState.items.filter(it => String(it.name || '').trim());
+      if (!validItems.length) {
+        throw new Error('Agrega al menos un plato o producto al pedido.');
+      }
+      const payload = {
+        fullEdit: true,
+        source: editorState.source,
+        customDate: editorState.customDate,
+        customTime: editorState.customTime,
+        status: editorState.status,
+        name: editorState.name.trim(),
+        phone: editorState.phone.trim(),
+        email: editorState.email.trim(),
+        mode: editorState.mode,
+        deliveryFeeUSD: editorState.mode === 'pickup' ? 0 : editorState.deliveryFeeUSD,
+        deliveryPartner: editorState.deliveryPartner,
+        sector: editorState.sector.trim(),
+        address: editorState.address.trim(),
+        reference: editorState.reference.trim(),
+        discount: editorState.discount,
+        couponCode: editorState.couponCode,
+        notes: editorState.notes.trim(),
+        marketingConsent: editorState.marketingConsent,
+        items: validItems
+      };
+      let result;
+      if (editorState.isEdit) {
+        result = await api(`orders/${encodeURIComponent(editorState.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+        orders = orders.map(o => String(o.id) === String(editorState.id) ? result.order : o);
+      } else {
+        result = await api('orders', { method: 'POST', body: JSON.stringify(payload) });
+        orders.unshift(result.order);
+        knownOrderIds.add(String(result.order.id));
+      }
+      orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      selectedOrderId = result.order.id;
+      customers = (await api('customers').catch(() => ({ customers }))).customers || customers;
+      const wasEdit = editorState.isEdit;
+      closeEditorModal();
+      updateTitle();
+      render();
+      toast(wasEdit ? `✓ Comanda ${result.order.id} actualizada correctamente.` : `✓ Venta ${result.order.id} y cliente guardados en la base de datos.`);
+    },
+    async deleteOrderFromEditor() {
+      if (!editorState || editorState.kind !== 'order' || !editorState.isEdit) return;
+      if (!confirm(`¿Seguro que deseas eliminar la comanda ${editorState.id}? Esta acción no se puede deshacer.`)) return;
+      const id = editorState.id;
+      await api(`orders/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ deleteOrder: true }) });
+      orders = orders.filter(o => String(o.id) !== String(id));
+      customers = (await api('customers').catch(() => ({ customers }))).customers || customers;
+      closeEditorModal();
+      updateTitle();
+      render();
+      toast(`Comanda ${id} eliminada.`);
+    },
+    async saveCustomerEditor() {
+      if (!editorState || editorState.kind !== 'customer') return;
+      const modal = $('#editorModal');
+      if (!modal) return;
+      const payload = {
+        fullEdit: true,
+        name: (modal.querySelector('#edCustName')?.value || '').trim(),
+        phone: (modal.querySelector('#edCustPhone')?.value || '').trim(),
+        email: (modal.querySelector('#edCustEmail')?.value || '').trim(),
+        source: modal.querySelector('#edCustSource')?.value || 'whatsapp',
+        customDate: modal.querySelector('#edCustDate')?.value || today(),
+        sector: (modal.querySelector('#edCustSector')?.value || '').trim(),
+        address: (modal.querySelector('#edCustAddress')?.value || '').trim(),
+        reference: (modal.querySelector('#edCustRef')?.value || '').trim(),
+        marketingConsent: Boolean(modal.querySelector('#edCustConsent')?.checked)
+      };
+      if (!payload.name) { modal.querySelector('#edCustName')?.focus(); throw new Error('Escribe el nombre y apellido del cliente.'); }
+      if (!payload.phone) { modal.querySelector('#edCustPhone')?.focus(); throw new Error('Escribe el teléfono del cliente.'); }
+      if (editorState.isEdit) {
+        await api(`customers/${encodeURIComponent(editorState.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+      } else {
+        await api('customers', { method: 'POST', body: JSON.stringify(payload) });
+      }
+      const [custRes, ordRes] = await Promise.all([api('customers').catch(() => ({ customers })), api('orders').catch(() => ({ orders }))]);
+      customers = custRes.customers || customers;
+      orders = ordRes.orders || orders;
+      const wasEdit = editorState.isEdit;
+      closeEditorModal();
+      render();
+      toast(wasEdit ? '✓ Datos del cliente actualizados.' : '✓ Cliente agregado a la base de datos.');
+    },
     exportSalesCsv() {
       const range = salesReportRange(salesReportPeriod);
       const list = salesReportOrders();
       if (!list.length) { toast('No hay ventas en este período para exportar.', true); return; }
-      const rows = [['Nº Comanda', 'Fecha y Hora', 'Cliente', 'Teléfono', 'Modalidad (Para llevar / Retiro o Delivery)', 'Estado de Entrega / Retiro', 'Sector', 'Dirección', 'Todo lo que pidió (Detalle completo)', 'Cant. Unidades', 'Subtotal Productos USD', 'Descuento USD', 'Cupón', 'Delivery USD', 'Total Pagado USD', 'Total Pagado Bs.', 'Tasa BCV', 'Notas']];
+      const rows = [['Nº Comanda', 'Fecha y Hora', 'Canal (WhatsApp / Llamada / Mostrador / Web)', 'Cliente', 'Teléfono', 'Modalidad (Para llevar / Retiro o Delivery Externo)', 'Estado de Entrega / Retiro', 'Sector', 'Dirección', 'Todo lo que pidió (Detalle completo)', 'Cant. Unidades', 'Subtotal Bruto Productos USD', 'Descuento USD', 'Ingreso Neto Cochi (Productos USD)', 'Servicio Delivery Externo (Aparte USD)', 'Total Cobrado al Cliente USD', 'Total Cobrado Bs.', 'Tasa BCV', 'Notas']];
       list.forEach(o => {
         const units = (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-        const paidUsd = Number(o.finalTotalUSD ?? o.total) || 0;
+        const cochiNetUsd = Number(o.total ?? o.productsTotal) || 0;
+        const extDelivUsd = o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0);
+        const paidUsd = Number(o.finalTotalUSD ?? round2(cochiNetUsd + extDelivUsd)) || 0;
         const rate = orderRate(o);
         rows.push([
-          o.id, dateTime(o.createdAt), o.name, `+${waPhone(o.phone)}`, orderModalityLabel(o), orderFulfillmentLabel(o),
+          o.id, dateTime(o.createdAt), sourceLabel(o.source), o.name, `+${waPhone(o.phone)}`, orderModalityLabel(o), orderFulfillmentLabel(o),
           o.sector || '', o.address || '', formatOrderDishes(o, ' | '), units,
-          csvNumber(o.productsTotal ?? o.total), csvNumber(o.discount || 0), o.couponCode || '',
+          csvNumber(o.productsTotal ?? o.total), csvNumber(o.discount || 0), csvNumber(cochiNetUsd),
           o.mode === 'pickup' ? '0,00' : (hasTotal(o) ? csvNumber(o.deliveryFeeUSD) : 'Por confirmar'),
           csvNumber(paidUsd), rate > 0 ? csvNumber(paidUsd * rate) : '', rate > 0 ? csvNumber(rate) : '', o.notes || ''
         ]);
       });
-      downloadCsv(`cochi-ventas-${salesReportPeriod}-${today()}.csv`, rows);
+      const periodSlug = salesReportPeriod === 'ayer' ? `ayer-${yesterday()}` : (salesReportPeriod === 'fecha' ? salesCustomDate : `${salesReportPeriod}-${today()}`);
+      downloadCsv(`cochi-ventas-${periodSlug}.csv`, rows);
       toast(`Reporte CSV descargado (${list.length} ventas · ${range.label}).`);
     },
     exportSalesExcel() {
@@ -1596,19 +2265,22 @@
       if (!list.length) { toast('No hay ventas en este período para exportar a Excel.', true); return; }
       const totalUnits = list.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
       const totalProducts = list.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-      const totalDelivery = list.reduce((sum, o) => sum + (Number(o.deliveryFeeUSD) || 0), 0);
+      const totalDelivery = list.reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
       const totalGrandUsd = list.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
       const totalGrandBs = list.reduce((sum, o) => sum + ((Number(o.finalTotalUSD ?? o.total) || 0) * orderRate(o)), 0);
       const pickupCount = list.filter(o => o.mode === 'pickup').length;
       const deliveryCount = list.length - pickupCount;
       const trs = list.map((o, idx) => {
         const units = (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-        const paidUsd = Number(o.finalTotalUSD ?? o.total) || 0;
+        const cochiNetUsd = Number(o.total ?? o.productsTotal) || 0;
+        const extDelivUsd = o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0);
+        const paidUsd = Number(o.finalTotalUSD ?? round2(cochiNetUsd + extDelivUsd)) || 0;
         const rate = orderRate(o);
         return `<tr>
           <td>${idx + 1}</td>
           <td><strong>${esc(o.id)}</strong></td>
           <td>${esc(dateTime(o.createdAt))}</td>
+          <td>${esc(sourceLabel(o.source))}</td>
           <td>${esc(o.name)}</td>
           <td style="mso-number-format:'\\@'">+${esc(waPhone(o.phone))}</td>
           <td><strong>${esc(orderModalityLabel(o))}</strong></td>
@@ -1617,7 +2289,7 @@
           <td>${esc(o.address || '')}</td>
           <td>${esc(formatOrderDishes(o, ' | '))}</td>
           <td style="text-align:center">${units}</td>
-          <td style="text-align:right">${money(o.productsTotal ?? o.total)}</td>
+          <td style="text-align:right"><strong>${money(cochiNetUsd)}</strong></td>
           <td style="text-align:right">${money(o.discount || 0)}</td>
           <td style="text-align:right">${o.mode === 'pickup' ? '0.00' : (hasTotal(o) ? money(o.deliveryFeeUSD) : '0.00')}</td>
           <td style="text-align:right"><strong>${money(paidUsd)}</strong></td>
@@ -1626,13 +2298,14 @@
         </tr>`;
       }).join('');
       const html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px}th{background:#eb140c;color:#ffffff;font-weight:bold;padding:8px;border:1px solid #cccccc}td{padding:6px 8px;border:1px solid #dddddd}.tot td{background:#181614;color:#ffffff;font-weight:bold}</style></head><body>
-        <h2>COCHI DARK KITCHEN · REPORTE DE VENTAS</h2>
-        <p><strong>Período:</strong> ${esc(range.label)} · <strong>Total Pedidos:</strong> ${list.length} (${deliveryCount} Delivery / ${pickupCount} Para llevar o Retiro) · <strong>Unidades vendidas:</strong> ${totalUnits} · <strong>Total Pagado USD:</strong> $${money(totalGrandUsd)} (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''})</p>
-        <table><thead><tr><th>#</th><th>Nº Comanda</th><th>Fecha y Hora</th><th>Cliente</th><th>Teléfono (+58)</th><th>Modalidad (Para llevar / Retiro o Delivery)</th><th>Estado (Retiró / Entregado)</th><th>Sector</th><th>Dirección</th><th>Todo lo que pidió (Platos y opciones)</th><th>Unidades</th><th>Productos (USD)</th><th>Descuento (USD)</th><th>Delivery (USD)</th><th>Total Pagado (USD)</th><th>Equivalente (Bs.)</th><th>Notas</th></tr></thead>
-        <tbody>${trs}<tr class="tot"><td colspan="10">TOTALES DEL PERÍODO (${esc(range.label)})</td><td style="text-align:center">${totalUnits}</td><td style="text-align:right">$${money(totalProducts)}</td><td></td><td style="text-align:right">$${money(totalDelivery)}</td><td style="text-align:right">$${money(totalGrandUsd)}</td><td style="text-align:right">${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''}</td><td></td></tr></tbody></table>
+        <h2>COCHI DARK KITCHEN · REPORTE DE VENTAS (INGRESO COCHI vs DELIVERY EXTERNO APARTE)</h2>
+        <p><strong>Período:</strong> ${esc(range.label)} · <strong>Total Pedidos:</strong> ${list.length} (${deliveryCount} con Delivery Externo / ${pickupCount} Para llevar o Retiro) · <strong>Unidades vendidas:</strong> ${totalUnits} · <strong>💰 Ingreso Neto Cochi (Comida):</strong> $${money(totalProducts)} · <strong>🛵 Servicio Delivery Externo (Aparte):</strong> $${money(totalDelivery)} · <strong>🧾 Total Cobrado al Cliente:</strong> $${money(totalGrandUsd)} (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''})</p>
+        <table><thead><tr><th>#</th><th>Nº Comanda</th><th>Fecha y Hora</th><th>Canal</th><th>Cliente</th><th>Teléfono (+58)</th><th>Modalidad (Para llevar / Retiro o Delivery Externo)</th><th>Estado (Retiró / Entregado)</th><th>Sector</th><th>Dirección</th><th>Todo lo que pidió (Platos y opciones)</th><th>Unidades</th><th>Ingreso Neto Cochi (Productos USD)</th><th>Descuento (USD)</th><th>Servicio Delivery Externo (Aparte USD)</th><th>Total Cobrado al Cliente (USD)</th><th>Equivalente (Bs.)</th><th>Notas</th></tr></thead>
+        <tbody>${trs}<tr class="tot"><td colspan="11">TOTALES DEL PERÍODO (${esc(range.label)})</td><td style="text-align:center">${totalUnits}</td><td style="text-align:right">$${money(totalProducts)}</td><td></td><td style="text-align:right">$${money(totalDelivery)}</td><td style="text-align:right">$${money(totalGrandUsd)}</td><td style="text-align:right">${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''}</td><td></td></tr></tbody></table>
       </body></html>`;
       const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' });
-      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `cochi-reporte-ventas-${salesReportPeriod}-${today()}.xls`;
+      const periodSlug = salesReportPeriod === 'ayer' ? `ayer-${yesterday()}` : (salesReportPeriod === 'fecha' ? salesCustomDate : `${salesReportPeriod}-${today()}`);
+      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `cochi-reporte-ventas-${periodSlug}.xls`;
       document.body.appendChild(link); link.click();
       setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 500);
       toast(`Reporte Excel descargado (${list.length} ventas · ${range.label}).`);
@@ -1643,7 +2316,7 @@
       if (!list.length) { toast('No hay ventas en este período para exportar a PDF.', true); return; }
       const totalUnits = list.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
       const totalProducts = list.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-      const totalDelivery = list.reduce((sum, o) => sum + (Number(o.deliveryFeeUSD) || 0), 0);
+      const totalDelivery = list.reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
       const totalGrandUsd = list.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
       const totalGrandBs = list.reduce((sum, o) => sum + ((Number(o.finalTotalUSD ?? o.total) || 0) * orderRate(o)), 0);
       const pickupCount = list.filter(o => o.mode === 'pickup').length;
@@ -1657,15 +2330,19 @@
       }));
       const dishRows = [...dishSummaryMap.entries()].sort((a, b) => b[1].qty - a[1].qty).map(([name, v]) => `<tr><td>${esc(name)}</td><td style="text-align:center"><strong>${v.qty}</strong></td><td style="text-align:right">${moneyText(v.usd)}</td></tr>`).join('');
       const rowsHtml = list.map((o, idx) => {
-        const paidUsd = Number(o.finalTotalUSD ?? o.total) || 0;
+        const cochiNetUsd = Number(o.total ?? o.productsTotal) || 0;
+        const extDelivUsd = o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0);
+        const paidUsd = Number(o.finalTotalUSD ?? round2(cochiNetUsd + extDelivUsd)) || 0;
         const rate = orderRate(o);
         return `<tr>
           <td>${idx + 1}</td>
-          <td><strong>${esc(o.id)}</strong><br><small>${esc(dateTime(o.createdAt))}</small></td>
+          <td><strong>${esc(o.id)}</strong><br><small>${esc(dateTime(o.createdAt))}</small><br><small>${esc(sourceLabel(o.source))}</small></td>
           <td><strong>${esc(o.name)}</strong><br><small>+${esc(waPhone(o.phone))}</small>${o.sector ? `<br><small>${esc(o.sector)}${o.address ? ` · ${esc(o.address)}` : ''}</small>` : ''}</td>
           <td><strong>${esc(orderModalityLabel(o))}</strong><br><small>${esc(orderFulfillmentLabel(o))}</small></td>
           <td>${esc(formatOrderDishes(o, ' · '))}${o.notes ? `<br><small><em>Nota: ${esc(o.notes)}</em></small>` : ''}</td>
-          <td style="text-align:right;white-space:nowrap"><strong>${moneyText(paidUsd)}</strong><br><small>Prod: ${moneyText(o.total ?? o.productsTotal)}${o.mode === 'pickup' ? ' · Retiro $0' : ` · Deliv: ${hasTotal(o) ? moneyText(o.deliveryFeeUSD) : 'Por conf.'}`}</small>${rate > 0 ? `<br><small>Bs. ${fmtBs(paidUsd * rate)}</small>` : ''}</td>
+          <td style="text-align:right;white-space:nowrap"><strong>${moneyText(cochiNetUsd)}</strong><br><small>Ingreso Cochi</small></td>
+          <td style="text-align:right;white-space:nowrap"><strong>${o.mode === 'pickup' ? '$0.00' : (hasTotal(o) ? moneyText(o.deliveryFeeUSD) : 'Por conf.')}</strong><br><small>${o.mode === 'pickup' ? 'Sin delivery' : 'Delivery externo'}</small></td>
+          <td style="text-align:right;white-space:nowrap"><strong>${moneyText(paidUsd)}</strong>${rate > 0 ? `<br><small>Bs. ${fmtBs(paidUsd * rate)}</small>` : ''}</td>
         </tr>`;
       }).join('');
       const pdfHtml = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reporte de Ventas · Cochi (${esc(range.label)})</title><style>
@@ -1690,21 +2367,21 @@
       </style></head><body>
         <div class="toolbar"><span>📄 Reporte de Ventas listo para guardar en PDF (${esc(range.label)} · ${list.length} pedidos)</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
         <header class="head">
-          <div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DETALLADO DE VENTAS · ${esc(range.label.toUpperCase())}</div></div>
-          <div style="text-align:right"><div class="sub">Generado: ${esc(dateTime(new Date().toISOString()))}</div><div class="sub">${deliveryCount} Delivery · ${pickupCount} Para llevar / Retiro</div></div>
+          <div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DETALLADO DE VENTAS (INGRESO COCHI vs SERVICIO DE DELIVERY EXTERNO) · ${esc(range.label.toUpperCase())}</div></div>
+          <div style="text-align:right"><div class="sub">Generado: ${esc(dateTime(new Date().toISOString()))}</div><div class="sub">${deliveryCount} con Delivery Externo · ${pickupCount} Para llevar / Retiro</div></div>
         </header>
         <section class="stats">
           <div class="stat"><strong>${list.length}</strong><span>Total Pedidos (${deliveryCount} Deliv / ${pickupCount} Retiro)</span></div>
           <div class="stat"><strong>${totalUnits} uds.</strong><span>Platos Vendidos</span></div>
-          <div class="stat"><strong>${moneyText(totalProducts)}</strong><span>Subtotal Productos</span></div>
-          <div class="stat"><strong>${moneyText(totalDelivery)}</strong><span>Total Delivery</span></div>
-          <div class="stat"><strong>${moneyText(totalGrandUsd)}</strong><span>Total Cobrado (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : 'USD'})</span></div>
+          <div class="stat"><strong>${moneyText(totalProducts)}</strong><span>💰 Ingreso Neto Cochi (Productos)</span></div>
+          <div class="stat"><strong>${moneyText(totalDelivery)}</strong><span>🛵 Delivery Externo (Aparte)</span></div>
+          <div class="stat"><strong>${moneyText(totalGrandUsd)}</strong><span>🧾 Total Cobrado (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : 'USD'})</span></div>
         </section>
         <table>
-          <thead><tr><th>#</th><th>Comanda / Fecha</th><th>Cliente / Contacto</th><th>Modalidad (Para llevar / Retiro o Delivery)</th><th>Todo lo que pidió (Detalle completo)</th><th style="text-align:right">Lo que pagó</th></tr></thead>
-          <tbody>${rowsHtml}<tr class="tot"><td colspan="4">GRAN TOTAL DEL PERÍODO (${list.length} pedidos · ${totalUnits} unidades)</td><td>Productos: ${moneyText(totalProducts)} · Delivery: ${moneyText(totalDelivery)}</td><td style="text-align:right">${moneyText(totalGrandUsd)}${totalGrandBs > 0 ? `<br>Bs. ${fmtBs(totalGrandBs)}` : ''}</td></tr></tbody>
+          <thead><tr><th>#</th><th>Comanda / Fecha / Canal</th><th>Cliente / Contacto</th><th>Modalidad</th><th>Todo lo que pidió (Detalle completo)</th><th style="text-align:right">Ingreso Neto Cochi</th><th style="text-align:right">Delivery Externo (Aparte)</th><th style="text-align:right">Total Cobrado</th></tr></thead>
+          <tbody>${rowsHtml}<tr class="tot"><td colspan="5">GRAN TOTAL DEL PERÍODO (${list.length} pedidos · ${totalUnits} unidades)</td><td style="text-align:right">${moneyText(totalProducts)}</td><td style="text-align:right">${moneyText(totalDelivery)}</td><td style="text-align:right">${moneyText(totalGrandUsd)}${totalGrandBs > 0 ? `<br>Bs. ${fmtBs(totalGrandBs)}` : ''}</td></tr></tbody>
         </table>
-        ${dishRows ? `<h3>Resumen de platos vendidos en este período</h3><table style="max-width:480px"><thead><tr><th>Plato</th><th style="text-align:center">Unidades</th><th style="text-align:right">Monto USD</th></tr></thead><tbody>${dishRows}</tbody></table>` : ''}
+        ${dishRows ? `<h3>Resumen de platos vendidos en este período (Ingreso Cochi)</h3><table style="max-width:480px"><thead><tr><th>Plato</th><th style="text-align:center">Unidades</th><th style="text-align:right">Monto USD</th></tr></thead><tbody>${dishRows}</tbody></table>` : ''}
         <script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script>
       </body></html>`;
       const win = window.open('', '_blank', 'width=1080,height=800');
@@ -1754,6 +2431,10 @@
     try { await ACTIONS[el.dataset.act]?.(el); } catch (error) { if (error.status === 401) showLogin('Tu sesión venció. Entra de nuevo.'); else toast(error.message, true); }
   });
   document.addEventListener('input', event => {
+    if (editorState && editorState.kind === 'order' && event.target.closest('#editorModal')) {
+      refreshOrderEditorTotals();
+      return;
+    }
     if (event.target.matches('[data-order-fee]')) { syncFee(event.target); return; }
     if (event.target.id === 'q') { query = event.target.value; $('#plist').innerHTML = productList(); return; }
     if (event.target.id === 'stockSearch') { stockQuery = event.target.value; const pos = event.target.selectionStart; render(); const input = $('#stockSearch'); input?.focus(); input?.setSelectionRange(pos, pos); return; }
@@ -1799,6 +2480,15 @@
     if (el.dataset.after && (el.tagName !== 'INPUT' || el.type === 'checkbox' || el.dataset.after === 'bs')) AFTER[el.dataset.after]();
   });
   document.addEventListener('change', event => {
+    if (editorState && editorState.kind === 'order' && event.target.closest('#editorModal')) {
+      if (event.target.id === 'edOrdMode') {
+        syncOrderEditorDomToState();
+        renderOrderEditorModal();
+      } else {
+        refreshOrderEditorTotals();
+      }
+      return;
+    }
     if (event.target.matches('[data-customer-select]')) {
       const id = String(event.target.dataset.customerSelect);
       if (event.target.checked) selectedCustomerIds.add(id); else selectedCustomerIds.delete(id);
@@ -1806,6 +2496,8 @@
     }
     if (event.target.id === 'statsPeriod') { statsPeriod = event.target.value; render(); return; }
     if (event.target.id === 'salesReportStatusSelect') { salesReportStatus = event.target.value; render(); return; }
+    if (event.target.id === 'salesCustomDateInput') { salesCustomDate = event.target.value || yesterday(); salesReportPeriod = 'fecha'; render(); return; }
+    if (event.target.id === 'customerCustomDateInput') { customerCustomDate = event.target.value || yesterday(); customerExportFilter = 'custom_date'; render(); return; }
     if (event.target.id === 'ordersToday') { ordersToday = event.target.checked; render(); return; }
     if (event.target.id === 'customerSort') { customerSort = event.target.value; render(); return; }
     if (event.target.id === 'customerExportFilter') { customerExportFilter = event.target.value; render(); return; }
@@ -1825,9 +2517,13 @@
   });
   // Al volver a la pestaña del navegador, se revisa si llegaron pedidos.
   document.addEventListener('visibilitychange', () => { if (!document.hidden && data) pollOrders(); });
-  // Vista previa: Esc la cierra, tocar el fondo oscuro también, y Tab no se escapa hacia la página de atrás.
-  document.addEventListener('click', event => { if (preview && event.target.id === 'receiptModal') closePreview(); });
+  // Vista previa y modal de edición: Esc los cierra, tocar el fondo oscuro también.
+  document.addEventListener('click', event => {
+    if (preview && event.target.id === 'receiptModal') closePreview();
+    if (editorState && event.target.id === 'editorModal') closeEditorModal();
+  });
   document.addEventListener('keydown', event => {
+    if (editorState && event.key === 'Escape') { event.preventDefault(); closeEditorModal(); return; }
     if (!preview) return;
     if (event.key === 'Escape') { event.preventDefault(); closePreview(); return; }
     if (event.key !== 'Tab') return;
