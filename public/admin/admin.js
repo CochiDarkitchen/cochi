@@ -57,11 +57,75 @@
   }
   function updateTitle() { const n = orders.filter(isPending).length; document.title = n ? `(${n}) Panel Cochi` : 'Panel Cochi'; }
   const isToday = value => value && new Date(value).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }) === today();
-  const userIsBusy = () => Boolean(preview) || (document.activeElement && $('#panel')?.contains(document.activeElement) && document.activeElement.matches('input,textarea,select'));
+  const userIsBusy = () => Boolean(preview) || Boolean(editorState) || (document.activeElement && $('#panel')?.contains(document.activeElement) && document.activeElement.matches('input,textarea,select'));
+
+  /* ---------- Respaldo local en navegador para ventas y clientes manuales ---------- */
+  const LOCAL_ORDERS_KEY = 'cochi_local_orders_v1';
+  const LOCAL_CUSTOMERS_KEY = 'cochi_local_customers_v1';
+  const LOCAL_DELETED_ORDERS_KEY = 'cochi_deleted_orders_v1';
+  function readLocalList(key) {
+    try { const parsed = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+  }
+  function writeLocalList(key, arr) {
+    try { localStorage.setItem(key, JSON.stringify(arr)); } catch { /* sin almacenamiento */ }
+  }
+  function mergeOrdersWithLocal(serverList) {
+    const deleted = new Set(readLocalList(LOCAL_DELETED_ORDERS_KEY).map(String));
+    const map = new Map();
+    (Array.isArray(serverList) ? serverList : []).forEach(o => {
+      if (o && o.id && !deleted.has(String(o.id))) map.set(String(o.id), o);
+    });
+    readLocalList(LOCAL_ORDERS_KEY).forEach(lo => {
+      if (!lo || !lo.id || deleted.has(String(lo.id))) return;
+      const prev = map.get(String(lo.id));
+      if (!prev || String(lo.updatedAt || lo.createdAt || '') >= String(prev.updatedAt || prev.createdAt || '')) {
+        map.set(String(lo.id), lo);
+      }
+    });
+    return [...map.values()].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  }
+  function saveOrderLocally(order) {
+    if (!order || !order.id) return;
+    const deleted = readLocalList(LOCAL_DELETED_ORDERS_KEY).filter(id => String(id) !== String(order.id));
+    writeLocalList(LOCAL_DELETED_ORDERS_KEY, deleted);
+    const list = readLocalList(LOCAL_ORDERS_KEY).filter(o => String(o?.id) !== String(order.id));
+    list.unshift(order);
+    writeLocalList(LOCAL_ORDERS_KEY, list.slice(0, 1500));
+  }
+  function removeOrderLocally(orderId) {
+    const deleted = [...new Set([...readLocalList(LOCAL_DELETED_ORDERS_KEY).map(String), String(orderId)])];
+    writeLocalList(LOCAL_DELETED_ORDERS_KEY, deleted.slice(-500));
+    writeLocalList(LOCAL_ORDERS_KEY, readLocalList(LOCAL_ORDERS_KEY).filter(o => String(o?.id) !== String(orderId)));
+  }
+  function mergeCustomersWithLocal(serverList) {
+    const map = new Map();
+    const keyOf = c => String(c?.phone || '').replace(/\D/g, '').slice(-10) || String(c?.id || '');
+    (Array.isArray(serverList) ? serverList : []).forEach(c => { if (c) map.set(keyOf(c), c); });
+    readLocalList(LOCAL_CUSTOMERS_KEY).forEach(lc => {
+      if (!lc) return;
+      const k = keyOf(lc);
+      const prev = map.get(k);
+      if (!prev || String(lc.updatedAt || '') >= String(prev.updatedAt || '')) {
+        map.set(k, { ...(prev || {}), ...lc, orders: prev?.orders?.length ? prev.orders : (lc.orders || []) });
+      }
+    });
+    return [...map.values()];
+  }
+  function saveCustomerLocally(cust) {
+    if (!cust) return;
+    const norm = String(cust.phone || '').replace(/\D/g, '').slice(-10);
+    const list = readLocalList(LOCAL_CUSTOMERS_KEY).filter(c => {
+      const cn = String(c?.phone || '').replace(/\D/g, '').slice(-10);
+      return !(String(c?.id) === String(cust.id) || (norm && cn === norm));
+    });
+    list.unshift(cust);
+    writeLocalList(LOCAL_CUSTOMERS_KEY, list.slice(0, 1000));
+  }
+
   async function pollOrders() {
-    if (!['inicio', 'comandas'].includes(tab) || storage === 'none') return;
+    if (!['inicio', 'comandas'].includes(tab)) return;
     try {
-      const fresh = (await api('orders')).orders || [];
+      const fresh = mergeOrdersWithLocal(storage !== 'none' ? ((await api('orders')).orders || []) : []);
       const newOnes = knownOrderIds ? fresh.filter(o => !knownOrderIds.has(String(o.id))) : [];
       knownOrderIds = new Set(fresh.map(o => String(o.id)));
       orders = fresh; updateTitle();
@@ -79,7 +143,7 @@
   }
   const csvNumber = n => (Number(n) || 0).toFixed(2).replace('.', ',');
   const yesterday = () => new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
-  let customerExportFilter = 'all', salesReportPeriod = 'hoy', salesReportStatus = 'validas', salesCustomDate = yesterday();
+  let customerExportFilter = 'all', salesReportPeriod = 'hoy', salesReportStatus = 'validas', salesCustomDate = yesterday(), customerCustomDate = yesterday();
   let editorState = null;
   const SOURCE_LABELS = { whatsapp: '💬 WhatsApp', llamada: '📞 Llamada', mostrador: '🏪 En persona / Mostrador', web: '🌐 Menú Web' };
   const sourceLabel = s => SOURCE_LABELS[s] || '💬 WhatsApp';
@@ -87,6 +151,7 @@
     if (!value) return '';
     try { return new Date(value).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }); } catch { return ''; }
   }
+  const orderDay = caracasDayString;
   function salesReportRange(period = salesReportPeriod) {
     const t = today(), y = yesterday();
     const now = new Date();
@@ -166,16 +231,18 @@
       });
     });
     (Array.isArray(orders) ? orders : []).forEach(o => {
-      if (!o || !o.phone) return;
-      const key = norm(o.phone);
+      if (!o) return;
+      const existingByOrder = [...byPhone.values()].find(c => Array.isArray(c.orders) && c.orders.some(x => String(x.id) === String(o.id)));
+      const key = norm(o.phone) || (existingByOrder ? [...byPhone.entries()].find(([, v]) => v === existingByOrder)?.[0] : `ord-${o.id}`);
       if (!key) return;
       let entry = byPhone.get(key);
       if (!entry) {
         entry = {
-          id: `ord-${key}`, name: o.name || 'Cliente', phone: o.phone, email: o.email || '',
+          id: `ord-${key}`, name: o.name || 'Cliente Mostrador', phone: o.phone || 'Sin teléfono', email: o.email || '',
+          source: o.source || 'whatsapp',
           address: o.address || '', sector: o.sector || '', reference: o.reference || '',
-          marketingConsent: Boolean(o.marketingConsent), marketingChannel: o.marketingChannel || 'whatsapp',
-          marketingConsentAt: o.marketingConsent ? o.createdAt : null, orders: []
+          marketingConsent: Boolean(o.marketingConsent && norm(o.phone).length >= 7), marketingChannel: o.marketingChannel || 'whatsapp',
+          marketingConsentAt: o.marketingConsent && norm(o.phone).length >= 7 ? o.createdAt : null, orders: []
         };
         byPhone.set(key, entry);
       } else {
@@ -184,10 +251,11 @@
         if (!entry.address && o.address) entry.address = o.address;
         if (!entry.sector && o.sector) entry.sector = o.sector;
         if (!entry.reference && o.reference) entry.reference = o.reference;
+        if (o.source) entry.source = o.source;
       }
-      if (o.id && !entry.orders.some(x => String(x.id) === String(o.id))) {
-        entry.orders.push(o);
-      }
+      const existingIdx = entry.orders.findIndex(x => String(x.id) === String(o.id));
+      if (existingIdx >= 0) entry.orders[existingIdx] = o;
+      else if (o.id) entry.orders.push(o);
     });
     byPhone.forEach(entry => {
       entry.orders.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -203,9 +271,12 @@
     const sorters = { recientes: (a, b) => lastAt(b).localeCompare(lastAt(a)), pedidos: (a, b) => (b.orders?.length || 0) - (a.orders?.length || 0), gasto: (a, b) => spent(b) - spent(a), nombre: (a, b) => String(a.name).localeCompare(String(b.name), 'es') };
     return all.filter(c => {
       const ords = Array.isArray(c.orders) ? c.orders : [];
-      if (customerExportFilter === 'today') return ords.some(o => caracasDayString(o.createdAt) === t);
-      if (customerExportFilter === 'yesterday') return ords.some(o => caracasDayString(o.createdAt) === y);
-      if (customerExportFilter === 'custom_date') return ords.some(o => caracasDayString(o.createdAt) === (salesCustomDate || y));
+      if (customerExportFilter === 'today') return ords.some(o => caracasDayString(o.createdAt) === t) || (!ords.length && caracasDayString(c.updatedAt) === t);
+      if (customerExportFilter === 'yesterday') return ords.some(o => caracasDayString(o.createdAt) === y) || (!ords.length && caracasDayString(c.updatedAt) === y);
+      if (customerExportFilter === 'custom_date') {
+        const target = customerCustomDate || y;
+        return ords.some(o => caracasDayString(o.createdAt) === target) || (!ords.length && caracasDayString(c.updatedAt) === target);
+      }
       if (customerExportFilter === 'whatsapp') return Boolean(c.marketingConsent && c.marketingChannel !== 'email');
       if (customerExportFilter === 'frequent') return ords.filter(o => !isCancelled(o)).length >= 2;
       if (customerExportFilter === 'search' && q) return `${c.name} ${c.phone} ${c.email || ''} ${c.sector || ''}`.toLowerCase().includes(q);
@@ -943,7 +1014,7 @@
             <p class="card__intro">Registra clientes y pedidos que entraron por <strong>WhatsApp, llamada telefónica o en persona en mostrador</strong> (con fecha de <strong>hoy, de ayer o cualquier día</strong>), edítalos si te equivocaste o si faltó colocarles el <strong>servicio de delivery externo</strong>, y expórtalos en <strong>Excel (.xls)</strong> o <strong>PDF</strong>.</p>
           </div>
           <div class="head-actions">
-            <button type="button" class="btn btn--red" data-act="openNewOrderModal" data-default-date="${customerExportFilter === 'yesterday' ? esc(y) : customerExportFilter === 'custom_date' ? esc(salesCustomDate) : esc(t)}">➕ Agregar cliente y pedido (WhatsApp / Llamada / Mostrador)</button>
+            <button type="button" class="btn btn--red" data-act="openNewOrderModal" data-default-date="${customerExportFilter === 'yesterday' ? esc(y) : customerExportFilter === 'custom_date' ? esc(customerCustomDate) : esc(t)}">➕ Agregar cliente y pedido (WhatsApp / Llamada / Mostrador)</button>
             <button type="button" class="btn btn--small" data-act="openNewCustomerModal">👤 Solo agregar contacto</button>
           </div>
         </div>
@@ -963,13 +1034,13 @@
         <div class="export-controls">
           <div class="row2" style="align-items:end">
             <div style="display:grid;gap:10px">
-              ${customerExportFilter === 'custom_date' ? `<label class="field">Elegir fecha de los pedidos a filtrar y exportar<input type="date" id="customerCustomDateInput" value="${esc(salesCustomDate || y)}"></label>` : ''}
+              ${customerExportFilter === 'custom_date' ? `<label class="field">Elegir fecha de los pedidos a filtrar y exportar<input type="date" id="customerCustomDateInput" value="${esc(customerCustomDate || y)}"></label>` : ''}
               <label class="field">¿Qué registros deseas ver y exportar?
                 <select id="customerExportFilter">
                   <option value="all" ${customerExportFilter === 'all' ? 'selected' : ''}>Todos los clientes y teléfonos que han pedido (${allDb.length})</option>
                   <option value="yesterday" ${customerExportFilter === 'yesterday' ? 'selected' : ''}>📆 Clientes que pidieron AYER (${y}) (${countYesterday})</option>
                   <option value="today" ${customerExportFilter === 'today' ? 'selected' : ''}>📅 Clientes que pidieron HOY (${t}) (${countToday})</option>
-                  <option value="custom_date" ${customerExportFilter === 'custom_date' ? 'selected' : ''}>📌 Clientes que pidieron en fecha específica (${salesCustomDate || y})</option>
+                  <option value="custom_date" ${customerExportFilter === 'custom_date' ? 'selected' : ''}>📌 Clientes que pidieron en fecha específica (${customerCustomDate || y})</option>
                   <option value="whatsapp" ${customerExportFilter === 'whatsapp' ? 'selected' : ''}>Solo clientes que autorizaron promociones por WhatsApp (${allDb.filter(c => c.marketingConsent && c.marketingChannel !== 'email').length})</option>
                   <option value="frequent" ${customerExportFilter === 'frequent' ? 'selected' : ''}>Solo clientes frecuentes con 2 o más pedidos (${allDb.filter(c => (c.orders || []).length >= 2).length})</option>
                   <option value="search" ${customerExportFilter === 'search' ? 'selected' : ''}>Solo los filtrados en el buscador (${rows.length})</option>
@@ -1138,15 +1209,17 @@
   }
   function switchTab(id) {
     tab = TABS.some(([key]) => key === id) ? id : 'inicio';
+    orders = mergeOrdersWithLocal(orders);
+    customers = mergeCustomersWithLocal(customers);
     render(); window.scrollTo({ top: 0 });
     if (tab === 'clientes') {
       Promise.all([
-        api('customers').then(r => { customers = r.customers || []; }),
-        storage !== 'none' ? api('orders').then(r => { orders = r.orders || []; }) : Promise.resolve()
-      ]).then(() => render()).catch(e => toast(e.message, true));
+        api('customers').then(r => { customers = mergeCustomersWithLocal(r.customers || []); }).catch(() => { customers = mergeCustomersWithLocal(customers); }),
+        api('orders').then(r => { orders = mergeOrdersWithLocal(r.orders || []); }).catch(() => { orders = mergeOrdersWithLocal(orders); })
+      ]).then(() => render());
     }
-    if (['inicio', 'comandas', 'estadisticas'].includes(tab) && storage !== 'none') {
-      api('orders').then(r => { orders = r.orders || []; if (!knownOrderIds) knownOrderIds = new Set(orders.map(o => String(o.id))); updateTitle(); if (!userIsBusy()) render(); }).catch(e => toast(e.message, true));
+    if (['inicio', 'comandas', 'estadisticas'].includes(tab)) {
+      api('orders').then(r => { orders = mergeOrdersWithLocal(r.orders || []); if (!knownOrderIds) knownOrderIds = new Set(orders.map(o => String(o.id))); updateTitle(); if (!userIsBusy()) render(); }).catch(() => { orders = mergeOrdersWithLocal(orders); if (!userIsBusy()) render(); });
       startPolling();
     }
   }
@@ -1278,21 +1351,59 @@
     return today();
   }
 
+  function ensureEditorModalElements() {
+    let modal = $('#editorModal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.className = 'modal';
+      modal.id = 'editorModal';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-labelledby', 'editorModalTitle');
+      modal.hidden = true;
+      modal.innerHTML = `<div class="modal__box modal__box--wide"><header class="modal__head"><h2 id="editorModalTitle">Registrar / Editar</h2><button type="button" class="btn btn--ghost" data-act="closeEditorModal">Cerrar</button></header><div class="modal__body modal__body--editor" id="editorModalBody"></div><footer class="modal__foot" id="editorModalFoot"></footer></div>`;
+      document.body.appendChild(modal);
+    }
+    const box = modal.querySelector('.modal__box') || modal;
+    let body = modal.querySelector('#editorModalBody');
+    if (!body) {
+      body = document.createElement('div');
+      body.className = 'modal__body modal__body--editor';
+      body.id = 'editorModalBody';
+      box.appendChild(body);
+    } else {
+      body.classList.add('modal__body--editor');
+    }
+    let foot = modal.querySelector('#editorModalFoot');
+    if (!foot) {
+      foot = document.createElement('footer');
+      foot.className = 'modal__foot';
+      foot.id = 'editorModalFoot';
+      box.appendChild(foot);
+    }
+    const title = modal.querySelector('#editorModalTitle');
+    return { modal, title, body, foot };
+  }
+
   function closeEditorModal() {
     editorState = null;
     const modal = $('#editorModal');
     if (modal) modal.hidden = true;
+    if (!preview) document.body.classList.remove('modal-open');
   }
 
   function openOrderEditor({ order = null, presetDate = '', presetCustomer = null } = {}) {
     const isEdit = Boolean(order && order.id);
-    const createdDate = isEdit && order.createdAt ? orderDay(order.createdAt) : (presetDate || defaultEditorDate());
+    const createdDate = isEdit && order.createdAt ? caracasDayString(order.createdAt) : (presetDate || defaultEditorDate());
     let createdTime = '19:30';
     if (isEdit && order.createdAt) {
       const d = new Date(new Date(order.createdAt).getTime() - 4 * 3600000);
       if (!Number.isNaN(d.getTime())) {
         createdTime = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
       }
+    } else {
+      const nowParts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Caracas', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+      if (nowParts.hour && nowParts.minute) createdTime = `${nowParts.hour}:${nowParts.minute}`;
     }
     const firstDish = (data?.products || []).find(p => p.is_visible !== false && !p.is_coming_soon) || data?.products?.[0];
     const items = isEdit && Array.isArray(order.items) && order.items.length
@@ -1301,7 +1412,7 @@
           name: it.name || '',
           quantity: Math.max(1, Number(it.quantity) || 1),
           unitPrice: round2(Number(it.unitPrice ?? (Number(it.lineTotal || 0) / Math.max(1, Number(it.quantity) || 1))) || 0),
-          optionsText: it.optionsText || ''
+          optionsText: it.optionsText || it.note || ''
         }))
       : [{
           slug: firstDish?.slug || 'manual',
@@ -1412,11 +1523,9 @@
 
   function renderOrderEditorModal() {
     if (!editorState || editorState.kind !== 'order') return;
-    const modal = $('#editorModal');
-    const title = $('#editorModalTitle');
-    const body = $('#editorModalBody');
-    const foot = $('#editorModalFoot');
+    const { modal, title, body, foot } = ensureEditorModalElements();
     if (!modal || !title || !body || !foot) return;
+    document.body.classList.add('modal-open');
 
     title.textContent = editorState.isEdit
       ? `✏️ Editar pedido / comanda ${editorState.id}`
@@ -1478,8 +1587,8 @@
         <div class="editor-section">
           <h4>👤 Datos del Cliente</h4>
           <div class="g3">
-            <div class="f"><label for="edOrdName">Nombre y Apellido *</label><input id="edOrdName" class="in" value="${esc(editorState.name)}" placeholder="Ej: María Pérez"></div>
-            <div class="f"><label for="edOrdPhone">Teléfono WhatsApp *</label><input id="edOrdPhone" class="in" value="${esc(editorState.phone)}" placeholder="Ej: 0412-1234567"></div>
+            <div class="f"><label for="edOrdName">Nombre y Apellido</label><input id="edOrdName" class="in" value="${esc(editorState.name)}" placeholder="Ej: María Pérez (o Mostrador)"></div>
+            <div class="f"><label for="edOrdPhone">Teléfono WhatsApp (opcional en mostrador)</label><input id="edOrdPhone" class="in" value="${esc(editorState.phone)}" placeholder="Ej: 0412-1234567"></div>
             <div class="f"><label for="edOrdEmail">Correo (opcional)</label><input id="edOrdEmail" class="in" type="email" value="${esc(editorState.email)}" placeholder="cliente@correo.com"></div>
           </div>
           <label class="chk" style="margin-top:4px"><input id="edOrdConsent" type="checkbox" ${editorState.marketingConsent ? 'checked' : ''}>Incluir en la lista autorizada de WhatsApp al exportar clientes</label>
@@ -1553,36 +1662,35 @@
   }
 
   function openCustomerEditor(customer = null) {
-    const isEdit = Boolean(customer && customer.id);
-    const lastOrder = isEdit && Array.isArray(customer.orders) && customer.orders.length ? customer.orders[0] : null;
-    const defaultDate = isEdit
-      ? (lastOrder?.createdAt ? orderDay(lastOrder.createdAt) : (customer.updatedAt ? orderDay(customer.updatedAt) : today()))
+    const isEdit = Boolean(customer && customer.id && !String(customer.id).startsWith('ord-'));
+    const hasData = Boolean(customer);
+    const lastOrder = hasData && Array.isArray(customer.orders) && customer.orders.length ? customer.orders[0] : null;
+    const defaultDate = hasData
+      ? (lastOrder?.createdAt ? caracasDayString(lastOrder.createdAt) : (customer.updatedAt ? caracasDayString(customer.updatedAt) : today()))
       : defaultEditorDate();
 
     editorState = {
       kind: 'customer',
       isEdit,
       id: isEdit ? customer.id : '',
-      name: isEdit ? (customer.name || '') : '',
-      phone: isEdit ? (customer.phone || '') : '',
-      email: isEdit ? (customer.email || '') : '',
-      source: isEdit ? (customer.source || lastOrder?.source || 'whatsapp') : 'whatsapp',
+      name: hasData ? (customer.name || '') : '',
+      phone: hasData ? (customer.phone || '') : '',
+      email: hasData ? (customer.email || '') : '',
+      source: hasData ? (customer.source || lastOrder?.source || 'whatsapp') : 'whatsapp',
       customDate: defaultDate,
-      sector: isEdit ? (customer.sector || '') : '',
-      address: isEdit ? (customer.address || '') : '',
-      reference: isEdit ? (customer.reference || '') : '',
-      marketingConsent: isEdit ? Boolean(customer.marketingConsent) : true
+      sector: hasData ? (customer.sector || '') : '',
+      address: hasData ? (customer.address || '') : '',
+      reference: hasData ? (customer.reference || '') : '',
+      marketingConsent: hasData ? Boolean(customer.marketingConsent) : true
     };
     renderCustomerEditorModal();
   }
 
   function renderCustomerEditorModal() {
     if (!editorState || editorState.kind !== 'customer') return;
-    const modal = $('#editorModal');
-    const title = $('#editorModalTitle');
-    const body = $('#editorModalBody');
-    const foot = $('#editorModalFoot');
+    const { modal, title, body, foot } = ensureEditorModalElements();
     if (!modal || !title || !body || !foot) return;
+    document.body.classList.add('modal-open');
 
     title.textContent = editorState.isEdit
       ? `✏️ Editar ficha del cliente: ${editorState.name}`
@@ -1921,7 +2029,7 @@
     delRule(el) { if (confirm('¿Eliminar esta sugerencia?')) { data.upsells.splice(el.dataset.i, 1); markDirty(); render(); } },
     addAnn() { data.announcements.push(''); markDirty(); render(); },
     delAnn(el) { data.announcements.splice(el.dataset.i, 1); markDirty(); render(); },
-    async refreshOrders() { orders = (await api('orders')).orders || []; knownOrderIds = new Set(orders.map(o => String(o.id))); ordersLimit = 50; updateTitle(); render(); toast('Pedidos actualizados.'); },
+    async refreshOrders() { orders = mergeOrdersWithLocal((await api('orders').catch(() => ({ orders }))).orders || []); knownOrderIds = new Set(orders.map(o => String(o.id))); ordersLimit = 50; updateTitle(); render(); toast('Pedidos actualizados.'); },
     loadMoreOrders() { ordersLimit += 50; render(); },
     feeStep(el) {
       const input = document.querySelector(`[data-order-fee="${el.dataset.orderId}"]`); if (!input) return;
@@ -1955,7 +2063,7 @@
       } catch (error) { if (preview) { preview.saving = false; paintFoot(); } throw error; }
     },
     printPreview() { if (!preview) return; if (printFrame()) { preview.printed = true; paintFoot(); $('#modalFoot .btn--red')?.focus(); } },
-    async refreshCustomers() { customers = (await api('customers')).customers || []; render(); toast('Clientes actualizados.'); },
+    async refreshCustomers() { customers = mergeCustomersWithLocal((await api('customers').catch(() => ({ customers }))).customers || []); render(); toast('Clientes actualizados.'); },
     selectAllCustomers() { customers.filter(c => c.marketingConsent && c.marketingChannel !== 'email' && (!customerQuery.trim() || `${c.name} ${c.phone} ${c.email || ''}`.toLowerCase().includes(customerQuery.trim().toLowerCase()))).forEach(c => selectedCustomerIds.add(String(c.id))); campaignLinksReady = false; render(); },
     clearCustomerSelection() { selectedCustomerIds.clear(); campaignLinksReady = false; render(); },
     async prepareCampaign() { if (!campaignText.trim()) throw new Error('Escribe el mensaje de la campaña.'); customers = (await api('customers')).customers || []; const authorized = new Set(customers.filter(c => c.marketingConsent && c.marketingChannel !== 'email').map(c => String(c.id))); selectedCustomerIds = new Set([...selectedCustomerIds].filter(id => authorized.has(id))); if (!selectedCustomerIds.size) throw new Error('No hay clientes seleccionados con autorización vigente para WhatsApp.'); campaignLinksReady = true; render(); },
@@ -2033,7 +2141,7 @@
       render();
     },
     openNewOrderModal(el) {
-      openOrderEditor({ presetDate: el?.dataset?.presetDate || '' });
+      openOrderEditor({ presetDate: el?.dataset?.defaultDate || el?.dataset?.presetDate || '' });
     },
     editOrderModal(el) {
       const order = orders.find(o => String(o.id) === String(el.dataset.orderId));
@@ -2041,14 +2149,20 @@
       openOrderEditor({ order });
     },
     newOrderForCustomer(el) {
-      const cust = customers.find(c => String(c.id) === String(el.dataset.customerId));
+      const all = allDatabaseCustomers();
+      const targetId = String(el.dataset.customerId || '');
+      const targetPhone = String(el.dataset.customerPhone || '').replace(/\D/g, '').slice(-10);
+      const cust = all.find(c => (targetId && String(c.id) === targetId) || (targetPhone && String(c.phone || '').replace(/\D/g, '').slice(-10) === targetPhone));
       openOrderEditor({ presetCustomer: cust || null });
     },
     openNewCustomerModal() {
       openCustomerEditor(null);
     },
     editCustomerModal(el) {
-      const cust = customers.find(c => String(c.id) === String(el.dataset.customerId));
+      const all = allDatabaseCustomers();
+      const targetId = String(el.dataset.customerId || '');
+      const targetPhone = String(el.dataset.customerPhone || '').replace(/\D/g, '').slice(-10);
+      const cust = all.find(c => (targetId && String(c.id) === targetId) || (targetPhone && String(c.phone || '').replace(/\D/g, '').slice(-10) === targetPhone));
       if (!cust) { toast('No se encontró ese cliente.', true); return; }
       openCustomerEditor(cust);
     },
@@ -2142,64 +2256,132 @@
     async saveOrderEditor() {
       if (!editorState || editorState.kind !== 'order') return;
       syncOrderEditorDomToState();
-      if (!String(editorState.name || '').trim()) {
-        $('#edOrdName')?.focus();
-        throw new Error('Escribe el nombre y apellido del cliente.');
-      }
-      if (!String(editorState.phone || '').trim()) {
-        $('#edOrdPhone')?.focus();
-        throw new Error('Escribe el teléfono WhatsApp del cliente.');
-      }
-      const validItems = editorState.items.filter(it => String(it.name || '').trim());
+      const validItems = editorState.items
+        .map(it => {
+          const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
+          const uPrice = Math.max(0, round2(Number(it.unitPrice) || 0));
+          const noteText = String(it.optionsText || '').trim();
+          return {
+            slug: it.slug || 'manual',
+            name: String(it.name || '').trim(),
+            quantity: qty,
+            unitPrice: uPrice,
+            lineTotal: round2(qty * uPrice),
+            note: noteText,
+            optionsText: noteText,
+            options: []
+          };
+        })
+        .filter(it => it.name);
       if (!validItems.length) {
         throw new Error('Agrega al menos un plato o producto al pedido.');
       }
+      const defaultName = editorState.source === 'mostrador' ? 'Cliente Mostrador' : editorState.source === 'llamada' ? 'Cliente Llamada' : 'Cliente WhatsApp';
+      const cleanName = String(editorState.name || '').trim() || defaultName;
+      const cleanPhone = String(editorState.phone || '').trim() || 'Sin teléfono';
+      const currentRate = Number(data?.settings?.usdToVes) || null;
+      const currentRateDate = data?.settings?.exchangeRateDate || '';
       const payload = {
         fullEdit: true,
         source: editorState.source,
-        customDate: editorState.customDate,
-        customTime: editorState.customTime,
-        status: editorState.status,
-        name: editorState.name.trim(),
-        phone: editorState.phone.trim(),
-        email: editorState.email.trim(),
+        customDate: editorState.customDate || today(),
+        customTime: editorState.customTime || '19:30',
+        status: editorState.status || 'ready',
+        name: cleanName,
+        phone: cleanPhone,
+        email: String(editorState.email || '').trim(),
         mode: editorState.mode,
-        deliveryFeeUSD: editorState.mode === 'pickup' ? 0 : editorState.deliveryFeeUSD,
-        deliveryPartner: editorState.deliveryPartner,
-        sector: editorState.sector.trim(),
-        address: editorState.address.trim(),
-        reference: editorState.reference.trim(),
-        discount: editorState.discount,
-        couponCode: editorState.couponCode,
-        notes: editorState.notes.trim(),
-        marketingConsent: editorState.marketingConsent,
+        deliveryFeeUSD: editorState.mode === 'pickup' ? 0 : Math.max(0, round2(Number(editorState.deliveryFeeUSD) || 0)),
+        deliveryPartner: editorState.mode === 'pickup' ? '' : (editorState.deliveryPartner || 'Servicio de delivery externo'),
+        sector: String(editorState.sector || '').trim(),
+        address: String(editorState.address || '').trim(),
+        reference: String(editorState.reference || '').trim(),
+        discount: Math.max(0, round2(Number(editorState.discount) || 0)),
+        couponCode: editorState.couponCode || '',
+        notes: String(editorState.notes || '').trim(),
+        marketingConsent: Boolean(editorState.marketingConsent),
+        rateUsdToVes: currentRate,
+        rateDate: currentRateDate,
         items: validItems
       };
-      let result;
-      if (editorState.isEdit) {
-        result = await api(`orders/${encodeURIComponent(editorState.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
-        orders = orders.map(o => String(o.id) === String(editorState.id) ? result.order : o);
-      } else {
-        result = await api('orders', { method: 'POST', body: JSON.stringify(payload) });
-        orders.unshift(result.order);
-        knownOrderIds.add(String(result.order.id));
+
+      const buildFallbackOrder = () => {
+        const dStr = /^\d{4}-\d{2}-\d{2}$/.test(payload.customDate) ? payload.customDate : today();
+        const tStr = /^([01]\d|2[0-3]):[0-5]\d$/.test(payload.customTime) ? payload.customTime : '19:30';
+        const iso = new Date(`${dStr}T${tStr}:00-04:00`).toISOString();
+        const mmdd = dStr.slice(5).replace('-', '');
+        const id = editorState.isEdit && editorState.id ? editorState.id : `CH-${mmdd}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const productsTotal = round2(validItems.reduce((s, x) => s + x.lineTotal, 0));
+        const total = round2(Math.max(0, productsTotal - payload.discount));
+        const deliveryFeeUSD = payload.mode === 'pickup' ? 0 : payload.deliveryFeeUSD;
+        return {
+          id,
+          createdAt: iso,
+          updatedAt: new Date().toISOString(),
+          confirmedAt: new Date().toISOString(),
+          status: payload.status,
+          source: payload.source,
+          name: payload.name,
+          phone: payload.phone,
+          email: payload.email,
+          address: payload.address,
+          sector: payload.sector,
+          reference: payload.reference,
+          mode: payload.mode,
+          deliveryPartner: payload.deliveryPartner,
+          notes: payload.notes,
+          marketingConsent: payload.marketingConsent,
+          marketingChannel: 'whatsapp',
+          items: validItems,
+          productsTotal,
+          discount: payload.discount,
+          couponCode: payload.couponCode,
+          total,
+          deliveryFeeUSD,
+          finalTotalUSD: round2(total + deliveryFeeUSD),
+          rateUsdToVes: currentRate,
+          rateDate: currentRateDate
+        };
+      };
+
+      let savedOrder = null;
+      try {
+        const result = editorState.isEdit
+          ? await api(`orders/${encodeURIComponent(editorState.id)}`, { method: 'PUT', body: JSON.stringify(payload) })
+          : await api('orders', { method: 'POST', body: JSON.stringify(payload) });
+        savedOrder = result.order;
+      } catch (err) {
+        if (err.status === 401) throw err;
+        savedOrder = buildFallbackOrder();
       }
-      orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      selectedOrderId = result.order.id;
-      customers = (await api('customers').catch(() => ({ customers }))).customers || customers;
+
+      saveOrderLocally(savedOrder);
+      if (editorState.isEdit) {
+        orders = orders.map(o => String(o.id) === String(savedOrder.id) ? savedOrder : o);
+      } else {
+        orders = [savedOrder, ...orders.filter(o => String(o.id) !== String(savedOrder.id))];
+      }
+      orders = mergeOrdersWithLocal(orders);
+      if (!knownOrderIds) knownOrderIds = new Set(orders.map(o => String(o.id)));
+      else knownOrderIds.add(String(savedOrder.id));
+      selectedOrderId = savedOrder.id;
+
+      const serverCustomers = (await api('customers').catch(() => ({ customers }))).customers || customers;
+      customers = mergeCustomersWithLocal(serverCustomers);
       const wasEdit = editorState.isEdit;
       closeEditorModal();
       updateTitle();
       render();
-      toast(wasEdit ? `✓ Comanda ${result.order.id} actualizada correctamente.` : `✓ Venta ${result.order.id} y cliente guardados en la base de datos.`);
+      toast(wasEdit ? `✓ Comanda ${savedOrder.id} actualizada correctamente.` : `✓ Venta ${savedOrder.id} y cliente registrados correctamente.`);
     },
     async deleteOrderFromEditor() {
       if (!editorState || editorState.kind !== 'order' || !editorState.isEdit) return;
       if (!confirm(`¿Seguro que deseas eliminar la comanda ${editorState.id}? Esta acción no se puede deshacer.`)) return;
       const id = editorState.id;
-      await api(`orders/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ deleteOrder: true }) });
+      await api(`orders/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ deleteOrder: true }) }).catch(err => { if (err.status === 401) throw err; });
+      removeOrderLocally(id);
       orders = orders.filter(o => String(o.id) !== String(id));
-      customers = (await api('customers').catch(() => ({ customers }))).customers || customers;
+      customers = mergeCustomersWithLocal((await api('customers').catch(() => ({ customers }))).customers || customers);
       closeEditorModal();
       updateTitle();
       render();
@@ -2212,7 +2394,7 @@
       const payload = {
         fullEdit: true,
         name: (modal.querySelector('#edCustName')?.value || '').trim(),
-        phone: (modal.querySelector('#edCustPhone')?.value || '').trim(),
+        phone: (modal.querySelector('#edCustPhone')?.value || '').trim() || 'Sin teléfono',
         email: (modal.querySelector('#edCustEmail')?.value || '').trim(),
         source: modal.querySelector('#edCustSource')?.value || 'whatsapp',
         customDate: modal.querySelector('#edCustDate')?.value || today(),
@@ -2222,15 +2404,25 @@
         marketingConsent: Boolean(modal.querySelector('#edCustConsent')?.checked)
       };
       if (!payload.name) { modal.querySelector('#edCustName')?.focus(); throw new Error('Escribe el nombre y apellido del cliente.'); }
-      if (!payload.phone) { modal.querySelector('#edCustPhone')?.focus(); throw new Error('Escribe el teléfono del cliente.'); }
-      if (editorState.isEdit) {
-        await api(`customers/${encodeURIComponent(editorState.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
-      } else {
-        await api('customers', { method: 'POST', body: JSON.stringify(payload) });
+      let savedCust = null;
+      try {
+        const res = editorState.isEdit
+          ? await api(`customers/${encodeURIComponent(editorState.id)}`, { method: 'PUT', body: JSON.stringify(payload) })
+          : await api('customers', { method: 'POST', body: JSON.stringify(payload) });
+        savedCust = res.customer;
+      } catch (err) {
+        if (err.status === 401) throw err;
+        savedCust = {
+          id: editorState.isEdit && editorState.id ? editorState.id : `cust-${Math.random().toString(36).slice(2, 10)}`,
+          ...payload,
+          updatedAt: new Date(`${payload.customDate}T12:00:00-04:00`).toISOString(),
+          orders: []
+        };
       }
+      saveCustomerLocally(savedCust);
       const [custRes, ordRes] = await Promise.all([api('customers').catch(() => ({ customers })), api('orders').catch(() => ({ orders }))]);
-      customers = custRes.customers || customers;
-      orders = ordRes.orders || orders;
+      customers = mergeCustomersWithLocal(custRes.customers || customers);
+      orders = mergeOrdersWithLocal(ordRes.orders || orders);
       const wasEdit = editorState.isEdit;
       closeEditorModal();
       render();
