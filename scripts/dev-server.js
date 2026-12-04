@@ -27,7 +27,6 @@ const server = http.createServer((req, res) => {
   try { pathname = decodeURIComponent(url.pathname); } catch { res.statusCode = 400; return res.end('Solicitud inválida.'); }
   if (pathname.startsWith('/api/')) return handle(req, res);
   if (pathname === '/admin') { res.statusCode = 301; res.setHeader('Location', '/admin/'); return res.end(); }
-  if (pathname === '/qr') { res.statusCode = 301; res.setHeader('Location', '/qr/'); return res.end(); }
   if (pathname.endsWith('/')) pathname += 'index.html';
   const file = path.resolve(PUBLIC, `.${pathname}`);
   if (!file.startsWith(PUBLIC + path.sep)) { res.statusCode = 403; return res.end('Prohibido'); }
@@ -38,7 +37,7 @@ const server = http.createServer((req, res) => {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (pathname === '/sw.js') res.setHeader('Cache-Control', 'no-cache');
-    if (pathname.startsWith('/admin/') || pathname.startsWith('/qr/')) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Robots-Tag', 'noindex, nofollow'); }
+    if (pathname.startsWith('/admin/')) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Robots-Tag', 'noindex, nofollow'); }
     if (pathname === '/data/settings.json' || pathname === '/data/products.json') res.setHeader('Cache-Control', 'no-store, max-age=0');
     fs.createReadStream(file).pipe(res);
   });

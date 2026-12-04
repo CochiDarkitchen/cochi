@@ -53,56 +53,10 @@
       "to": "23:59"
     }
   ],
-  "dailyDiscount": {
-    "enabled": true,
-    "badge": "🔥 DESCUENTO POR EL DÍA DE HOY · % BF",
-    "title": "Descuento por el día de hoy",
-    "subtitle": "Aprovecha hoy precios especiales por tiempo limitado en nuestros platos seleccionados. El descuento se aplica directo a tu pedido.",
-    "percent": 15,
-    "slugs": [
-      "shawarma-cesar",
-      "bandeja-3-carnes",
-      "arroz-mega-box",
-      "costilla-medio-kilo-sola"
-    ]
-  },
-  "happyHour": {
-    "enabled": true,
-    "badge": "🍹 HAPPY HOUR COCHI · DESCUENTO POR HORA",
-    "title": "Happy Hour en Cochi",
-    "subtitle": "Se activa automáticamente al llegar la hora programada. ¡Aprovecha el descuento especial durante este horario!",
-    "percent": 20,
-    "from": "17:00",
-    "to": "23:30",
-    "days": [4, 5, 6, 0],
-    "showTeaser": true,
-    "slugs": [
-      "shawarma-mixto",
-      "tenders-alitas-combo",
-      "churrasco-pollo",
-      "papas-grandes"
-    ]
-  },
-  "qrLinks": {
-    "badge": "🔥 DARK KITCHEN · SABOR CON ACTITUD",
-    "title": "EL ANTOJO TIENE NOMBRE",
-    "tagline": "Bienvenido a Cochi. Toca una opción para explorar nuestro menú interactivo, escribirnos por WhatsApp o seguirnos en Instagram.",
-    "menuLabel": "Ver Menú Digital y Pedir",
-    "menuSub": "Shawarmas, costillas BBQ, bandejas y Cochi Dulce",
-    "menuUrl": "/",
-    "whatsappLabel": "Contacto Directo · WhatsApp",
-    "whatsappSub": "Escríbenos para atención, pedidos o reservas",
-    "whatsappNumber": "",
-    "whatsappMessage": "¡Hola, Cochi! Escaneé su código QR y quiero hacer una consulta.",
-    "instagramLabel": "Síguenos en Instagram",
-    "instagramSub": "Fotos, promos del día y novedades de Cochi",
-    "instagramUrl": "https://www.instagram.com/cochi",
-    "cardNote": "Trabajamos de viernes a domingo · Reservas activas entre semana"
-  },
   "theme": {
-    "preset": "black-friday",
+    "preset": "original",
     "logoHeader": "",
     "logoFooter": "",
-    "isotipo": "/assets/brand/cochi-isotipo-black-friday.png"
+    "isotipo": ""
   }
 }
