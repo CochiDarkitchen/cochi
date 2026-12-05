@@ -1,7 +1,7 @@
 // Service worker de Cochi. Solo guarda imágenes y la pantalla "sin conexión".
 // Menú, precios, tasa y ofertas siempre se piden a internet: nunca se muestran datos viejos.
-const CACHE = 'cochi-v1';
-const SHELL = ['/offline.html', '/assets/brand/cochi-logo-red.png', '/assets/brand/cochi-isotipo-red.png', '/assets/brand/cochi-isotipo-cream.png'];
+const CACHE = 'cochi-v2';
+const SHELL = ['/offline.html', '/assets/brand/cochi-logo-red.png', '/assets/brand/cochi-logo-cream.png', '/assets/brand/cochi-isotipo-red.png', '/assets/brand/cochi-isotipo-cream.png', '/assets/brand/cochi-isotipo-navidad.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

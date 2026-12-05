@@ -34,14 +34,21 @@
 
   function applyTheme(theme = {}) {
     const allowed = ['original', 'black-friday', 'navidad', 'ano-nuevo', 'san-valentin'];
-    const preset = allowed.includes(theme.preset) ? theme.preset : 'black-friday';
+    const preset = allowed.includes(theme.preset) ? theme.preset : 'original';
     document.documentElement.dataset.cochiTheme = preset;
     const iso = $('#qrIsotipo');
     if (iso) {
-      iso.src = theme.isotipo || (preset === 'black-friday' ? '/assets/brand/cochi-isotipo-black-friday.png' : '/assets/brand/cochi-isotipo-red.png');
+      const defaultIso = preset === 'black-friday'
+        ? '/assets/brand/cochi-isotipo-black-friday.png'
+        : preset === 'navidad'
+          ? '/assets/brand/cochi-isotipo-navidad.png'
+          : '/assets/brand/cochi-isotipo-red.png';
+      iso.src = theme.isotipo || defaultIso;
     }
     const wordmark = $('#qrWordmark');
-    if (wordmark && theme.logoHeader) wordmark.src = theme.logoHeader;
+    if (wordmark) {
+      wordmark.src = theme.logoHeader || (['navidad', 'ano-nuevo'].includes(preset) ? '/assets/brand/cochi-logo-cream.png' : '/assets/brand/cochi-logo-red.png');
+    }
   }
 
   function normalizeIgUrl(raw) {

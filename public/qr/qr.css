@@ -23,6 +23,18 @@ html[data-cochi-theme="original"] {
   color-scheme: light;
 }
 
+html[data-cochi-theme="navidad"] {
+  --cochi-red: #b22a38;
+  --cochi-red-deep: #782b35;
+  --cochi-cream: #e5c168;
+  --paper: #173d2b;
+  --paper-light: #1d4934;
+  --ink: #f2ebdd;
+  --ink-soft: #c7d6cc;
+  --line: rgba(242, 235, 221, 0.18);
+  color-scheme: dark;
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
@@ -85,6 +97,21 @@ body {
 html[data-cochi-theme="black-friday"] .qr-card {
   background: radial-gradient(circle at 88% 8%, rgba(235, 20, 12, 0.22), transparent 45%), linear-gradient(165deg, #161514 0%, #0d0d0d 100%);
   border-color: rgba(235, 20, 12, 0.38);
+}
+
+html[data-cochi-theme="navidad"] .qr-card {
+  background: radial-gradient(circle at 88% 8%, rgba(229, 193, 104, 0.2), transparent 45%), radial-gradient(circle at 12% 92%, rgba(178, 42, 56, 0.25), transparent 48%), linear-gradient(165deg, #1d4a34 0%, #123122 100%);
+  border-color: rgba(229, 193, 104, 0.38);
+}
+
+html[data-cochi-theme="navidad"] .qr-avatar {
+  background: #173d2b;
+  border-color: #e5c168;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+}
+
+html[data-cochi-theme="navidad"] .qr-title em {
+  color: #e5c168;
 }
 
 @keyframes cardIn {

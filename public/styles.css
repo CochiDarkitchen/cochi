@@ -709,3 +709,347 @@ html[data-cochi-theme]:not([data-cochi-theme="original"]) .site-header::after{ba
 /* Movimiento reducido: sin pulsos ni rebotes */
 @media (prefers-reduced-motion:reduce){.live-status.is-open i,.card-stepper,.repeat-card,.view-enter,.option-group.is-invalid{animation:none}.category-chip.is-active,.qf-chip.is-active{transform:none}}
 .motion-off .live-status.is-open i,.motion-off .card-stepper,.motion-off .repeat-card,.motion-off .view-enter,.motion-off .option-group.is-invalid{animation:none}
+
+/* =====================================================================
+   VERSIÓN 4 · Descuento por el día de hoy + Tema Oficial Black Friday (% BF)
+   ===================================================================== */
+
+.nav-daily-deal{color:var(--cochi-red)!important;font-weight:900!important}
+.qf-chip--deal{background:rgba(235,20,12,.18);border-color:rgba(235,20,12,.55);color:#fff}
+.qf-chip--deal.is-active{background:var(--cochi-red);border-color:var(--cochi-red);color:#fff}
+
+.daily-discount{padding-top:clamp(42px,5.5vw,72px);padding-bottom:clamp(16px,2.5vw,28px)}
+.daily-discount[hidden]{display:none!important}
+.daily-discount__box{position:relative;overflow:hidden;border-radius:var(--radius-lg);padding:clamp(24px,4vw,42px);background:radial-gradient(circle at 92% 12%,rgba(235,20,12,.26),transparent 42%),linear-gradient(135deg,#0d0d0d 0%,#1a1514 60%,#251210 100%);color:#faf6ee;border:1.5px solid rgba(235,20,12,.45);box-shadow:0 26px 65px -20px rgba(0,0,0,.55)}
+.daily-discount__head{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:28px;flex-wrap:wrap}
+.daily-discount__title-wrap{max-width:690px}
+.daily-discount__top-tags{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.daily-discount__badge{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;background:#eb140c;color:#fff;font-size:11.5px;font-weight:900;letter-spacing:.12em;text-transform:uppercase;box-shadow:0 8px 22px rgba(235,20,12,.42)}
+.daily-discount__timer{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;background:rgba(243,198,95,.15);border:1px solid rgba(243,198,95,.45);color:#f3c65f;font-size:11.5px;font-weight:800;letter-spacing:.04em}
+.daily-discount__head h2{margin:0 0 10px;font-size:clamp(34px,4.8vw,58px);font-weight:900;line-height:.95;letter-spacing:-.075em;color:#fff}
+.daily-discount__head h2 em{font-style:normal;color:#eb140c}
+.daily-discount__sub{margin:0;font-size:14px;line-height:1.75;color:#cfc7b8;max-width:580px}
+.daily-discount__seal{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:118px;height:118px;border-radius:50%;background:#0a0a0a;border:2px solid rgba(235,20,12,.65);box-shadow:0 14px 34px rgba(0,0,0,.55);transform:rotate(6deg);flex:none}
+.daily-discount__seal img{width:64px;height:64px;object-fit:contain}
+.daily-discount__seal span{font-size:10px;font-weight:900;letter-spacing:.14em;line-height:1.1;text-align:center;color:#f3c65f}
+
+.daily-discount__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:16px}
+.deal-card{position:relative;display:flex;flex-direction:column;border-radius:20px;background:#161514;color:#faf6ee;border:1px solid rgba(255,255,255,.11);overflow:hidden;transition:transform .24s,box-shadow .24s,border-color .24s}
+.deal-card:hover{transform:translateY(-4px);border-color:rgba(235,20,12,.65);box-shadow:0 18px 36px rgba(0,0,0,.45)}
+.deal-card.is-in-cart{border-color:#eb140c;box-shadow:0 0 0 2px #eb140c,0 16px 32px rgba(0,0,0,.4)}
+.deal-card__media{position:relative;height:165px;background:#0a0a0a;overflow:hidden;display:grid;place-items:center}
+.deal-card__media>img{width:100%;height:100%;object-fit:cover;transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+.deal-card:hover .deal-card__media>img{transform:scale(1.06)}
+.deal-card__ribbon{position:absolute;top:11px;left:11px;z-index:2;padding:6px 11px;border-radius:999px;background:#eb140c;color:#fff;font-size:11px;font-weight:900;letter-spacing:.08em;box-shadow:0 6px 16px rgba(235,20,12,.45)}
+.deal-card__save{position:absolute;bottom:10px;right:10px;z-index:2;padding:5px 10px;border-radius:999px;background:#f3c65f;color:#0a0a0a;font-size:11px;font-weight:900;letter-spacing:.03em;box-shadow:0 6px 14px rgba(0,0,0,.4)}
+.deal-card__body{display:flex;flex-direction:column;flex:1;padding:15px 16px 15px}
+.deal-card__meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#bfb6a6;margin-bottom:6px}
+.deal-card__body h3{margin:0 0 6px;font-size:16.5px;font-weight:900;line-height:1.2;letter-spacing:-.035em;color:#fff}
+.deal-card__body p{margin:0 0 14px;font-size:12.5px;line-height:1.6;color:#b8afa0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.deal-card__foot{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:auto;padding-top:10px;border-top:1px solid rgba(255,255,255,.09)}
+.deal-card__prices{display:flex;flex-direction:column;gap:2px}
+.deal-card__old,.price-old{font-size:11.5px;font-weight:700;color:#a79d8e!important;margin:0!important}
+.deal-card__old s,.price-old s{color:#e05a52;text-decoration-thickness:1.5px}
+.deal-card__now{font-size:21px;font-weight:900;line-height:1;letter-spacing:-.05em;color:#f3c65f}
+.deal-card__ves{font-size:11.5px;font-weight:700;color:#bfb6a6}
+
+.product-badge--deal{background:#eb140c!important;color:#fff!important;box-shadow:0 6px 16px rgba(235,20,12,.38);animation:sway 3.5s ease-in-out infinite}
+.product-card__pill--deal{background:rgba(235,20,12,.14);color:var(--red-ink,#bd0d07);border:1px solid rgba(235,20,12,.35);font-weight:900}
+.product-dialog__price{flex-wrap:wrap}
+.product-dialog__price .price-old{width:100%;font-size:12.5px;margin-bottom:-4px!important}
+
+/* ---- Tema Oficial Cochi Black Friday (% BF · Negro Carbón y Rojo Fuego) ---- */
+html[data-cochi-theme="black-friday"]{
+  --cochi-red:#eb140c;--cochi-red-deep:#b80d07;--cochi-cream:#f3c65f;
+  --paper:#0a0a0a;--paper-light:#141414;--ink:#faf6ee;--ink-soft:#b8b0a2;--line:rgba(250,246,238,.14);
+  --dulce-pink:#1d1516;--dulce-pink-light:#f7e8ec;--dulce-chocolate:#f3c65f;--green:#25a866;--white:#1c1b1a;--red-ink:#ff5247;
+  --theme-announcement-bg:#eb140c;--theme-announcement-text:#ffffff;--theme-announcement-dot:#0a0a0a;
+  --theme-header-stripe-start:#eb140c;--theme-header-stripe-end:#f3c65f;
+  --theme-feature-gradient-start:#0a0a0a;--theme-feature-gradient-end:#eb140c;
+  color-scheme:dark;
+}
+html[data-cochi-theme="black-friday"] .intro{background:#0a0a0a;color:#faf6ee}
+html[data-cochi-theme="black-friday"] .intro__sun{background:radial-gradient(circle,rgba(235,20,12,.38) 0 45%,transparent 70%)}
+html[data-cochi-theme="black-friday"] .intro__ring--wink{border-color:rgba(235,20,12,.75)}
+html[data-cochi-theme="black-friday"] .wink-lid{fill:#eb140c;translate:-6.5px -34.2px}
+html[data-cochi-theme="black-friday"] .wink-line,
+html[data-cochi-theme="black-friday"] .wink-cheek{stroke:#0a0a0a;translate:-6.5px -34.2px}
+html[data-cochi-theme="black-friday"] .spk{color:#eb140c}
+html[data-cochi-theme="black-friday"] .spk--eye{color:#f3c65f}
+html[data-cochi-theme="black-friday"] .brand-lockup__sub::after{content:" · % BF";color:#eb140c;font-weight:900}
+html[data-cochi-theme="black-friday"] .button--dark{background:#eb140c;color:#fff}
+html[data-cochi-theme="black-friday"] .button--dark:hover{background:#ff2e24;color:#fff}
+html[data-cochi-theme="black-friday"] .button--outline{border-color:rgba(250,246,238,.35);color:var(--ink)}
+html[data-cochi-theme="black-friday"] .button--cream{background:#f3c65f;color:#0a0a0a}
+html[data-cochi-theme="black-friday"] .cart-trigger{background:#eb140c;color:#fff}
+html[data-cochi-theme="black-friday"] .cart-trigger .cart-count{background:#0a0a0a;color:#f3c65f}
+html[data-cochi-theme="black-friday"] .hero-art__stamp,
+html[data-cochi-theme="black-friday"] .attitude-badge,
+html[data-cochi-theme="black-friday"] .cart-empty__icon{background:#0a0a0a;color:#faf6ee;border:2px solid rgba(235,20,12,.6)}
+html[data-cochi-theme="black-friday"] .attitude-badge__ring text{fill:#f3c65f}
+html[data-cochi-theme="black-friday"] .menu-section{background:#0f0f0f;color:var(--ink);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+html[data-cochi-theme="black-friday"] .menu-controls{background:rgba(15,15,15,.92)}
+html[data-cochi-theme="black-friday"] .menu-controls::after{background:linear-gradient(#0f0f0f,transparent)}
+html[data-cochi-theme="black-friday"] .menu-group__head h3,
+html[data-cochi-theme="black-friday"] .category-chip,
+html[data-cochi-theme="black-friday"] .empty-filter,
+html[data-cochi-theme="black-friday"] .menu-footer-note .text-link{color:var(--ink)}
+html[data-cochi-theme="black-friday"] .product-card{background:#171615;color:var(--ink);border:1px solid rgba(255,255,255,.09)}
+html[data-cochi-theme="black-friday"] .product-card__visual{background:#0d0d0d}
+html[data-cochi-theme="black-friday"] .product-card__graphic{background:radial-gradient(circle at 70% 20%,rgba(235,20,12,.22),transparent 45%),linear-gradient(135deg,#141414,#0a0a0a)}
+html[data-cochi-theme="black-friday"] .product-card__category,
+html[data-cochi-theme="black-friday"] .product-card__desc,
+html[data-cochi-theme="black-friday"] .product-price small,
+html[data-cochi-theme="black-friday"] .product-price .price-ves{color:var(--ink-soft)}
+html[data-cochi-theme="black-friday"] .product-card__pill{background:rgba(255,255,255,.07);color:#d7cfc0}
+html[data-cochi-theme="black-friday"] .product-card__pill--serves{background:rgba(243,198,95,.14);color:#f3c65f}
+html[data-cochi-theme="black-friday"] .product-card__pill--deal,
+html[data-cochi-theme="black-friday"] .product-card__pill--promo{background:rgba(235,20,12,.18);color:#ff8078;border-color:rgba(235,20,12,.45)}
+html[data-cochi-theme="black-friday"] .product-badge{background:#181716;color:#faf6ee;border:1px solid rgba(255,255,255,.15)}
+html[data-cochi-theme="black-friday"] .dulce-art{background:#171213;border-color:rgba(243,198,95,.22)}
+html[data-cochi-theme="black-friday"] .dulce-grid .dulce-product{background:#161213;border-color:rgba(243,198,95,.22);color:var(--ink)}
+html[data-cochi-theme="black-friday"] .dulce-copy>p:not(.eyebrow),
+html[data-cochi-theme="black-friday"] .dulce-product__text small,
+html[data-cochi-theme="black-friday"] .dulce-coming p{color:var(--ink-soft)}
+html[data-cochi-theme="black-friday"] .dulce-product .product-card__add{background:#eb140c;color:#fff}
+html[data-cochi-theme="black-friday"] .site-footer{background:#070707;color:var(--ink);border-top:1px solid var(--line)}
+html[data-cochi-theme="black-friday"] .tool-btn{color:var(--ink);border-color:rgba(250,246,238,.35)}
+html[data-cochi-theme="black-friday"] .cart-diners-bar,
+html[data-cochi-theme="black-friday"] .dialog-serves{background:rgba(243,198,95,.15);color:#f3c65f;border:1px solid rgba(243,198,95,.32)}
+html[data-cochi-theme="black-friday"] .field input,
+html[data-cochi-theme="black-friday"] .field textarea,
+html[data-cochi-theme="black-friday"] .field select,
+html[data-cochi-theme="black-friday"] .mode-option span,
+html[data-cochi-theme="black-friday"] .option-choice,
+html[data-cochi-theme="black-friday"] .product-dialog__note textarea{background:#1d1c1b;color:var(--ink);border-color:rgba(255,255,255,.16)}
+html[data-cochi-theme="black-friday"] .mode-option input:checked+span,
+html[data-cochi-theme="black-friday"] .option-choice:has(input:checked){background:rgba(235,20,12,.18);border-color:#eb140c;color:#fff}
+html[data-cochi-theme="black-friday"] .checkout-summary,
+html[data-cochi-theme="black-friday"] .delivery-note,
+html[data-cochi-theme="black-friday"] .confirm-pay{background:#1c1b1a;color:var(--ink)}
+html[data-cochi-theme="black-friday"] .drawer-step.is-active{background:#eb140c;color:#fff}
+html[data-cochi-theme="black-friday"] .drawer-step.is-active span{background:#0a0a0a;color:#f3c65f}
+
+/* ---- Sección Happy Hour Cochi (Activación automática por horario) ---- */
+.nav-happy-hour{color:#d97706!important;font-weight:900!important}
+html[data-cochi-theme="black-friday"] .nav-happy-hour{color:#f3c65f!important}
+.qf-chip--happy{background:rgba(243,198,95,.18);border-color:rgba(243,198,95,.55);color:#f3c65f}
+.qf-chip--happy.is-active{background:#f3c65f;border-color:#f3c65f;color:#0a0a0a}
+
+.happy-hour{padding-top:clamp(22px,3.5vw,38px);padding-bottom:clamp(16px,2.5vw,28px)}
+.happy-hour[hidden]{display:none!important}
+.happy-hour__box{position:relative;overflow:hidden;border-radius:var(--radius-lg);padding:clamp(24px,4vw,42px);background:radial-gradient(circle at 8% 15%,rgba(243,198,95,.25),transparent 42%),radial-gradient(circle at 92% 85%,rgba(235,20,12,.22),transparent 45%),linear-gradient(135deg,#120e0a 0%,#1f150e 55%,#2b140d 100%);color:#faf6ee;border:1.5px solid rgba(243,198,95,.55);box-shadow:0 26px 65px -20px rgba(0,0,0,.55)}
+.happy-hour__box.is-upcoming{border-style:dashed;opacity:.95}
+.happy-hour__badge{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;background:linear-gradient(90deg,#f3c65f,#e59b25);color:#0a0a0a;font-size:11.5px;font-weight:900;letter-spacing:.12em;text-transform:uppercase;box-shadow:0 8px 22px rgba(243,198,95,.32)}
+.happy-hour__timer{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;background:rgba(235,20,12,.22);border:1px solid rgba(235,20,12,.55);color:#fff;font-size:11.5px;font-weight:800;letter-spacing:.03em}
+.happy-hour__box h2 em{color:#f3c65f}
+.happy-hour__seal{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:118px;height:118px;border-radius:50%;background:#0a0a0a;border:2px solid #f3c65f;box-shadow:0 14px 34px rgba(0,0,0,.55);transform:rotate(-6deg);flex:none}
+.happy-hour__seal img{width:64px;height:64px;object-fit:contain}
+.happy-hour__seal span{font-size:10px;font-weight:900;letter-spacing:.14em;line-height:1.1;text-align:center;color:#f3c65f}
+.deal-card--happy:hover{border-color:#f3c65f}
+.deal-card__ribbon--happy{background:linear-gradient(90deg,#f3c65f,#e59b25);color:#0a0a0a;box-shadow:0 6px 16px rgba(243,198,95,.4)}
+
+/* =====================================================================
+   VERSIÓN 5 · Tema Oficial Cochi Navidad (🎄 Verde Pino #173D2B · Crema #F2EBDD · Gorro Vino #782B35 · Dorado #E5C168)
+   ===================================================================== */
+html[data-cochi-iso="navidad"] .product-card__graphic--red img,
+html[data-cochi-iso="black-friday"] .product-card__graphic--red img{filter:none}
+
+html[data-cochi-theme="navidad"]{
+  --cochi-red:#b22a38;--cochi-red-deep:#782b35;--cochi-cream:#f2ebdd;
+  --paper:#173d2b;--paper-light:#1e4c36;--ink:#f2ebdd;--ink-soft:#c7d6cc;--line:rgba(242,235,221,.16);
+  --dulce-pink:#24191c;--dulce-pink-light:#faf0ec;--dulce-chocolate:#e5c168;--green:#2fb36d;--white:#1b4531;--red-ink:#f2c96b;
+  --theme-announcement-bg:#782b35;--theme-announcement-text:#f2ebdd;--theme-announcement-dot:#e5c168;
+  --theme-header-stripe-start:#b22a38;--theme-header-stripe-end:#e5c168;
+  --theme-feature-gradient-start:#123122;--theme-feature-gradient-end:#782b35;
+  color-scheme:dark;
+}
+html[data-cochi-theme="navidad"] .intro{
+  background:
+    radial-gradient(circle at 20% 22%,rgba(229,193,104,.16) 0 2px,transparent 3px) 0 0/130px 130px,
+    radial-gradient(circle at 78% 64%,rgba(242,235,221,.18) 0 2.2px,transparent 3.2px) 40px 30px/160px 160px,
+    radial-gradient(circle at 50% 48%,#1f4f38 0%,#173d2b 58%,#102b1e 100%);
+  color:#f2ebdd;
+}
+html[data-cochi-theme="navidad"] .intro__sun{background:radial-gradient(circle,rgba(120,43,53,.52) 0 42%,rgba(229,193,104,.18) 55%,transparent 72%)}
+html[data-cochi-theme="navidad"] .intro__ring--wink{border-color:rgba(229,193,104,.8)}
+html[data-cochi-theme="navidad"] .intro__underline{background:linear-gradient(90deg,#b22a38,#e5c168)}
+html[data-cochi-theme="navidad"] .wink-lid,
+html[data-cochi-iso="navidad"] .wink-lid{fill:#f2ebdd;translate:1.7px -34.6px}
+html[data-cochi-theme="navidad"] .wink-line,
+html[data-cochi-theme="navidad"] .wink-cheek,
+html[data-cochi-iso="navidad"] .wink-line,
+html[data-cochi-iso="navidad"] .wink-cheek{stroke:#173d2b;translate:1.7px -34.6px}
+html[data-cochi-theme="navidad"] .spk{color:#e5c168}
+html[data-cochi-theme="navidad"] .spk--eye{color:#f2ebdd}
+html[data-cochi-theme="navidad"] .intro__skip{border-color:rgba(229,193,104,.5);color:#f2ebdd;background:rgba(16,43,30,.45)}
+html[data-cochi-theme="navidad"] .intro__skip:hover{background:#e5c168;color:#173d2b;border-color:#e5c168}
+
+html[data-cochi-theme="navidad"] .site-header{
+  background:rgba(23,61,43,.94);
+  border-bottom:1px solid rgba(229,193,104,.24);
+  box-shadow:0 8px 28px rgba(8,22,15,.28);
+}
+html[data-cochi-theme="navidad"] .site-header.is-scrolled{background:rgba(19,51,36,.97)}
+html[data-cochi-theme="navidad"] .brand-lockup__sub{color:#f2ebdd}
+html[data-cochi-theme="navidad"] .brand-lockup__sub::after{content:" · 🎄 NAVIDAD";color:#e5c168;font-weight:900}
+html[data-cochi-theme="navidad"] .desktop-nav a{color:#dce6df}
+html[data-cochi-theme="navidad"] .desktop-nav a:hover,
+html[data-cochi-theme="navidad"] .desktop-nav a:focus-visible{color:#e5c168}
+html[data-cochi-theme="navidad"] .desktop-nav a:after{background:#e5c168}
+html[data-cochi-theme="navidad"] .nav-daily-deal{color:#ff8592!important}
+html[data-cochi-theme="navidad"] .nav-happy-hour,
+html[data-cochi-theme="navidad"] .nav-dulce{color:#e5c168!important}
+html[data-cochi-theme="navidad"] .cart-trigger{background:linear-gradient(135deg,#b22a38,#782b35);color:#f2ebdd;border:1px solid rgba(229,193,104,.38);box-shadow:0 8px 20px rgba(120,43,53,.4)}
+html[data-cochi-theme="navidad"] .cart-trigger:hover{background:linear-gradient(135deg,#c73241,#8c313d)}
+html[data-cochi-theme="navidad"] .cart-trigger .cart-count{background:#e5c168;color:#173d2b}
+
+html[data-cochi-theme="navidad"] .hero{
+  background:
+    radial-gradient(circle at 12% 18%,rgba(229,193,104,.13) 0 2px,transparent 3px) 0 0/150px 150px,
+    radial-gradient(circle at 84% 32%,rgba(242,235,221,.12) 0 2px,transparent 3px) 30px 45px/180px 180px;
+}
+html[data-cochi-theme="navidad"] .hero h1 em,
+html[data-cochi-theme="navidad"] .section-heading h2 em,
+html[data-cochi-theme="navidad"] .menu-title-row h2 em,
+html[data-cochi-theme="navidad"] .attitude-copy h2 em,
+html[data-cochi-theme="navidad"] .drawer-head h2 em,
+html[data-cochi-theme="navidad"] .checkout-view h3 em{color:#e5c168}
+html[data-cochi-theme="navidad"] .eyebrow__line,
+html[data-cochi-theme="navidad"] .hero__footnote-icon,
+html[data-cochi-theme="navidad"] .hero-art__asterisk{color:#e5c168}
+html[data-cochi-theme="navidad"] .eyebrow__line{background:#e5c168}
+html[data-cochi-theme="navidad"] .hero-art__circle{background:radial-gradient(circle at 32% 28%,#b22a38 0%,#782b35 72%);box-shadow:0 24px 60px rgba(0,0,0,.35)}
+html[data-cochi-theme="navidad"] .hero-art__image-frame{border-color:#f2ebdd;background:#782b35;box-shadow:0 28px 56px rgba(7,20,14,.48)}
+html[data-cochi-theme="navidad"] .hero-art__scribble{background:#782b35;color:#f2ebdd;border-color:#e5c168;box-shadow:0 10px 24px rgba(0,0,0,.32)}
+html[data-cochi-theme="navidad"] .hero-art__stamp,
+html[data-cochi-theme="navidad"] .attitude-badge,
+html[data-cochi-theme="navidad"] .cart-empty__icon{background:#123122;color:#f2ebdd;border:2.5px solid #e5c168;box-shadow:0 18px 38px rgba(0,0,0,.4)}
+html[data-cochi-theme="navidad"] .attitude-badge::after{border-color:rgba(229,193,104,.38)}
+html[data-cochi-theme="navidad"] .attitude-badge__ring text{fill:#e5c168}
+html[data-cochi-theme="navidad"] .hero-art__product-tag{background:#123122;color:#f2ebdd;border:1px solid rgba(229,193,104,.35)}
+html[data-cochi-theme="navidad"] .hero-art__product-tag span{color:#c7d6cc}
+html[data-cochi-theme="navidad"] .hero-art__product-tag b{color:#e5c168}
+html[data-cochi-theme="navidad"] .hero-bottomline,
+html[data-cochi-theme="navidad"] .section-heading__aside,
+html[data-cochi-theme="navidad"] .attitude-copy>p:not(.eyebrow){color:#c7d6cc}
+
+html[data-cochi-theme="navidad"] .button--dark{background:linear-gradient(135deg,#b22a38,#782b35);color:#f2ebdd;border:1px solid rgba(229,193,104,.38)}
+html[data-cochi-theme="navidad"] .button--dark:hover{background:linear-gradient(135deg,#c93343,#8f323e);color:#fff}
+html[data-cochi-theme="navidad"] .button--red{background:linear-gradient(135deg,#b22a38,#782b35);color:#f2ebdd}
+html[data-cochi-theme="navidad"] .button--red:hover{background:#c93343}
+html[data-cochi-theme="navidad"] .button--outline{border-color:rgba(242,235,221,.38);color:#f2ebdd}
+html[data-cochi-theme="navidad"] .button--outline:hover{border-color:#e5c168;color:#e5c168}
+html[data-cochi-theme="navidad"] .button--cream{background:#e5c168;color:#173d2b;font-weight:900}
+html[data-cochi-theme="navidad"] .button--cream:hover{background:#f2ebdd;color:#782b35}
+
+html[data-cochi-theme="navidad"] .ticker{background:linear-gradient(90deg,#782b35,#9c2835,#782b35);color:#f2ebdd;border-top:1px solid rgba(229,193,104,.3);border-bottom:1px solid rgba(229,193,104,.3)}
+html[data-cochi-theme="navidad"] .ticker__track b{color:#e5c168}
+
+html[data-cochi-theme="navidad"] .daily-discount__box{
+  background:radial-gradient(circle at 90% 14%,rgba(229,193,104,.22),transparent 42%),linear-gradient(135deg,#102b1e 0%,#173d2b 52%,#592028 100%);
+  border-color:rgba(229,193,104,.48);
+}
+html[data-cochi-theme="navidad"] .daily-discount__badge{background:#b22a38;color:#f2ebdd}
+html[data-cochi-theme="navidad"] .daily-discount__head h2 em{color:#e5c168}
+html[data-cochi-theme="navidad"] .daily-discount__seal,
+html[data-cochi-theme="navidad"] .happy-hour__seal{background:#173d2b;border:2px solid #e5c168}
+html[data-cochi-theme="navidad"] .deal-card{background:#143525;border-color:rgba(242,235,221,.14)}
+html[data-cochi-theme="navidad"] .deal-card:hover{border-color:#e5c168}
+html[data-cochi-theme="navidad"] .deal-card__media{background:#102b1e}
+html[data-cochi-theme="navidad"] .deal-card__ribbon{background:#b22a38;color:#f2ebdd}
+
+html[data-cochi-theme="navidad"] .featured-card{background:#782b35;border:1px solid rgba(229,193,104,.24)}
+html[data-cochi-theme="navidad"] .featured-card--dark{background:#102b1e}
+html[data-cochi-theme="navidad"] .featured-card__tag{background:#e5c168;color:#173d2b}
+html[data-cochi-theme="navidad"] .round-add{background:#e5c168;color:#173d2b}
+html[data-cochi-theme="navidad"] .round-add:hover{background:#b22a38;color:#f2ebdd}
+
+html[data-cochi-theme="navidad"] .menu-section{background:#112e20;color:#f2ebdd;border-top:1px solid rgba(229,193,104,.22);border-bottom:1px solid rgba(229,193,104,.22)}
+html[data-cochi-theme="navidad"] .menu-controls{background:rgba(17,46,32,.93)}
+html[data-cochi-theme="navidad"] .menu-controls::after{background:linear-gradient(#112e20,transparent)}
+html[data-cochi-theme="navidad"] .menu-group__head{border-bottom-color:rgba(229,193,104,.22)}
+html[data-cochi-theme="navidad"] .menu-group__head h3,
+html[data-cochi-theme="navidad"] .category-chip,
+html[data-cochi-theme="navidad"] .empty-filter,
+html[data-cochi-theme="navidad"] .menu-footer-note .text-link{color:#f2ebdd}
+html[data-cochi-theme="navidad"] .category-chip.is-active,
+html[data-cochi-theme="navidad"] .category-chip:hover{background:#b22a38;border-color:#e5c168;color:#f2ebdd}
+html[data-cochi-theme="navidad"] .qf-chip.is-active{background:#e5c168;border-color:#e5c168;color:#173d2b}
+html[data-cochi-theme="navidad"] .product-card{background:#1b4631;color:#f2ebdd;border:1px solid rgba(242,235,221,.14);box-shadow:0 14px 30px rgba(6,18,12,.28)}
+html[data-cochi-theme="navidad"] .product-card:hover{border-color:rgba(229,193,104,.45)}
+html[data-cochi-theme="navidad"] .product-card.is-in-cart{box-shadow:0 0 0 2px #e5c168,0 16px 32px rgba(0,0,0,.35)}
+html[data-cochi-theme="navidad"] .product-card__visual{background:#133324}
+html[data-cochi-theme="navidad"] .product-card__graphic{background:radial-gradient(circle at 70% 20%,rgba(178,42,56,.28),transparent 45%),linear-gradient(135deg,#173d2b,#102b1e)}
+html[data-cochi-theme="navidad"] .product-card__graphic img{filter:none}
+html[data-cochi-theme="navidad"] .product-card__watermark{color:rgba(242,235,221,.42)}
+html[data-cochi-theme="navidad"] .product-card__category,
+html[data-cochi-theme="navidad"] .product-card__desc,
+html[data-cochi-theme="navidad"] .product-price small,
+html[data-cochi-theme="navidad"] .product-price .price-ves{color:#c7d6cc}
+html[data-cochi-theme="navidad"] .product-price strong{color:#f2ebdd}
+html[data-cochi-theme="navidad"] .product-card__pill{background:rgba(242,235,221,.09);color:#e5ece7}
+html[data-cochi-theme="navidad"] .product-card__pill--serves{background:rgba(229,193,104,.18);color:#e5c168}
+html[data-cochi-theme="navidad"] .product-card__pill--deal,
+html[data-cochi-theme="navidad"] .product-card__pill--promo{background:rgba(178,42,56,.28);color:#ffd4d8;border-color:rgba(229,193,104,.45)}
+html[data-cochi-theme="navidad"] .product-badge{background:#123122;color:#f2ebdd;border:1px solid rgba(229,193,104,.35)}
+html[data-cochi-theme="navidad"] .product-card__add{background:#b22a38;color:#f2ebdd}
+html[data-cochi-theme="navidad"] .product-card__add:hover:not(:disabled){background:#e5c168;color:#173d2b}
+
+html[data-cochi-theme="navidad"] .dulce-section{background:linear-gradient(160deg,#2b171b 0%,#1a3528 100%);color:#f2ebdd}
+html[data-cochi-theme="navidad"] .dulce-art{background:#211417;border-color:rgba(229,193,104,.28)}
+html[data-cochi-theme="navidad"] .dulce-art__seal{background:#782b35;color:#f2ebdd;border-color:rgba(229,193,104,.38)}
+html[data-cochi-theme="navidad"] .dulce-copy h2 em{color:#e5c168}
+html[data-cochi-theme="navidad"] .dulce-copy>p:not(.eyebrow),
+html[data-cochi-theme="navidad"] .dulce-product__text small,
+html[data-cochi-theme="navidad"] .dulce-coming p{color:#d8cfc8}
+html[data-cochi-theme="navidad"] .dulce-grid .dulce-product{background:rgba(23,61,43,.78);border-color:rgba(229,193,104,.28);color:#f2ebdd}
+html[data-cochi-theme="navidad"] .dulce-product__bottom b{color:#e5c168}
+html[data-cochi-theme="navidad"] .dulce-product__bottom b em{color:#c7d6cc}
+html[data-cochi-theme="navidad"] .dulce-product .product-card__add{background:#b22a38;color:#f2ebdd}
+
+html[data-cochi-theme="navidad"] .sunday-section{background:linear-gradient(135deg,#782b35 0%,#5c1e26 100%);color:#f2ebdd}
+html[data-cochi-theme="navidad"] .sunday-copy h2 em{color:#e5c168}
+html[data-cochi-theme="navidad"] .sunday-image__shape{background:rgba(23,61,43,.55)}
+html[data-cochi-theme="navidad"] .sunday-image__label{background:#173d2b;color:#e5c168;border:2px solid #e5c168}
+
+html[data-cochi-theme="navidad"] .site-footer{background:#0e261b;color:#f2ebdd;border-top:1px solid rgba(229,193,104,.24)}
+html[data-cochi-theme="navidad"] .footer-cta p em,
+html[data-cochi-theme="navidad"] .footer-bottom b{color:#e5c168}
+html[data-cochi-theme="navidad"] .tool-btn{color:#f2ebdd;border-color:rgba(242,235,221,.38)}
+
+html[data-cochi-theme="navidad"] .cart-drawer,
+html[data-cochi-theme="navidad"] .product-dialog{background:#18402d;color:#f2ebdd}
+html[data-cochi-theme="navidad"] .cart-line,
+html[data-cochi-theme="navidad"] .confirm-card{background:#123122;border-color:rgba(242,235,221,.15)}
+html[data-cochi-theme="navidad"] .cart-line__details,
+html[data-cochi-theme="navidad"] .cart-line__unit,
+html[data-cochi-theme="navidad"] .cart-line__remove,
+html[data-cochi-theme="navidad"] .cart-empty p,
+html[data-cochi-theme="navidad"] .cart-subtotal-row--ves,
+html[data-cochi-theme="navidad"] .rate-footnote,
+html[data-cochi-theme="navidad"] .cart-privacy-note,
+html[data-cochi-theme="navidad"] .checkout-disclaimer,
+html[data-cochi-theme="navidad"] .back-link,
+html[data-cochi-theme="navidad"] .field small,
+html[data-cochi-theme="navidad"] .product-dialog__copy>p,
+html[data-cochi-theme="navidad"] .product-dialog__price small,
+html[data-cochi-theme="navidad"] .option-group__head span{color:#c7d6cc}
+html[data-cochi-theme="navidad"] .cart-diners-bar,
+html[data-cochi-theme="navidad"] .dialog-serves{background:rgba(229,193,104,.16);color:#e5c168;border:1px solid rgba(229,193,104,.38)}
+html[data-cochi-theme="navidad"] .field input,
+html[data-cochi-theme="navidad"] .field textarea,
+html[data-cochi-theme="navidad"] .field select,
+html[data-cochi-theme="navidad"] .mode-option span,
+html[data-cochi-theme="navidad"] .option-choice,
+html[data-cochi-theme="navidad"] .product-dialog__note textarea{background:#123122;color:#f2ebdd;border-color:rgba(242,235,221,.2)}
+html[data-cochi-theme="navidad"] .mode-option input:checked+span,
+html[data-cochi-theme="navidad"] .option-choice:has(input:checked){background:rgba(178,42,56,.32);border-color:#e5c168;color:#f2ebdd}
+html[data-cochi-theme="navidad"] .checkout-summary,
+html[data-cochi-theme="navidad"] .delivery-note,
+html[data-cochi-theme="navidad"] .confirm-pay{background:#123122;color:#f2ebdd;border:1px solid rgba(242,235,221,.14)}
+html[data-cochi-theme="navidad"] .drawer-step.is-active{background:#b22a38;color:#f2ebdd}
+html[data-cochi-theme="navidad"] .drawer-step.is-active span{background:#e5c168;color:#173d2b}
+html[data-cochi-theme="navidad"] .wa-fab{background:linear-gradient(135deg,#b22a38,#782b35);color:#f2ebdd;border:1.5px solid #e5c168}
+
+
