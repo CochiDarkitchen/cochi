@@ -11,11 +11,11 @@
   const isCancelled = o => o.status === 'cancelled';
   const isPending = o => !isConfirmed(o) && !isCancelled(o);
   const stageOf = o => (isCancelled(o) ? 'cancelled' : isPending(o) ? 'pending' : o.status);
-  const STAGE_LABEL = { pending: 'Pendiente', confirmed: 'Confirmada', preparing: 'En preparación', ready: '¡Orden lista!', delivered: 'Entregada', cancelled: 'Cancelada' };
-  const stageLabel = o => (stageOf(o) === 'ready' ? (o.mode === 'pickup' ? '¡Lista para retirar!' : '¡Orden lista · En camino!') : STAGE_LABEL[stageOf(o)]);
-  const STAGE_CHIP = { pending: 'soon', confirmed: 'on', preparing: 'prep', ready: 'on', delivered: 'done', cancelled: 'off' };
-  const NEXT_STAGE = { confirmed: 'preparing', preparing: 'ready', ready: 'delivered' };
-  const nextLabel = (o, stage) => (stage === 'preparing' ? 'Pasar a: en preparación' : stage === 'ready' ? '✅ ¡Marcar orden lista!' : 'Marcar como entregada');
+  const STAGE_LABEL = { pending: 'Pendiente', confirmed: 'Confirmada', preparing: 'En preparación', ready: '¡Orden lista!', delivered: '¡Orden lista!', cancelled: 'Cancelada' };
+  const stageLabel = o => (['ready', 'delivered'].includes(stageOf(o)) ? (o.mode === 'pickup' ? '¡Lista para retirar!' : '¡Orden lista · En camino!') : STAGE_LABEL[stageOf(o)]);
+  const STAGE_CHIP = { pending: 'soon', confirmed: 'on', preparing: 'prep', ready: 'on', delivered: 'on', cancelled: 'off' };
+  const NEXT_STAGE = { confirmed: 'preparing', preparing: 'ready' };
+  const nextLabel = (o, stage) => (stage === 'preparing' ? 'Pasar a: en preparación' : '✅ ¡Marcar orden lista!');
   // Teléfonos venezolanos: 0412... o 412... se convierten a 58412... para que WhatsApp los abra bien.
   function waPhone(phone) {
     const digits = String(phone || '').replace(/\D/g, '');
@@ -239,8 +239,8 @@
       const st = stageOf(o);
       if (orderFilter === 'todas') return st !== 'cancelled';
       if (orderFilter === 'historial') return true;
-      if (orderFilter === 'activas') return !['delivered', 'cancelled'].includes(st);
       if (orderFilter === 'encurso') return ['confirmed', 'preparing'].includes(st);
+      if (orderFilter === 'ready') return ['ready', 'delivered'].includes(st);
       return st === orderFilter;
     };
     return orders.filter(o => o && matchesStage(o) && dateRange.match(o) && (!ordersToday || isToday(o.createdAt)) && (!q || `${o.id} ${o.name} ${o.phone} ${o.sector || ''} ${o.address || ''} ${weekdayLabel(o.createdAt)} ${dateShort(o.createdAt)}`.toLowerCase().includes(q)));
@@ -1340,8 +1340,9 @@
     return dateTime(value);
   }
   function orderProgress(order, stage) {
-    const steps = [['confirmed', 'Confirmada'], ['preparing', 'Preparación'], ['ready', order.mode === 'pickup' ? 'Lista' : 'En camino'], ['delivered', 'Entregada']];
-    const at = steps.findIndex(([id]) => id === stage);
+    const steps = [['confirmed', 'Confirmada'], ['preparing', 'Preparación'], ['ready', order.mode === 'pickup' ? '¡Lista!' : 'En camino']];
+    const normStage = stage === 'delivered' ? 'ready' : stage;
+    const at = steps.findIndex(([id]) => id === normStage);
     return `<ol class="progress" aria-label="Avance del pedido">${steps.map(([id, label], i) => `<li class="${i < at ? 'is-done' : i === at ? 'is-now' : ''}"${i === at ? ' aria-current="step"' : ''}>${label}</li>`).join('')}</ol>`;
   }
   function productThumbForItem(itemName) {
@@ -1349,7 +1350,7 @@
     return thumb(match?.image || '', 'inv-line__thumb');
   }
   function renderOrderInvoicePanel(order) {
-    const stage = stageOf(order), isPickup = order.mode === 'pickup', id = esc(order.id), confirmed = isConfirmed(order);
+    const rawStage = stageOf(order), stage = rawStage === 'delivered' ? 'ready' : rawStage, isPickup = order.mode === 'pickup', id = esc(order.id), confirmed = isConfirmed(order);
     const raw = feeValue(order), draftFee = isPickup ? 0 : (hasTotal(order) ? Number(order.deliveryFeeUSD || 0) : (parseFee(raw) ?? 0));
     const total = hasTotal(order) ? Number(order.finalTotalUSD) : round2(orderBase(order) + draftFee);
     const rate = orderRate(order), bsTotal = rate > 0 ? `Bs. ${fmtBs(total * rate)}` : '';
@@ -1362,8 +1363,7 @@
     }).join('');
     const stages = [
       ['preparing', 'En preparación', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4 2 7 6 7 11a7 7 0 0 1-14 0c0-3 1.5-5.5 3.5-7.5 0 2.5 1.5 4 3.5 4 0-3-.5-5.5 0-7.5Z"/></svg>'],
-      ['ready', '¡Orden Lista!', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>'],
-      ['delivered', 'Entregada', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7 9 18l-5-5"/></svg>']
+      ['ready', '¡Orden Lista!', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>']
     ];
     return `<aside class="pos-invoice card" aria-label="Resumen de comanda seleccionada">
       <div class="pos-invoice__head"><div><small class="muted">COMANDA SELECCIONADA · ${esc(sourceLabel(order.source))}</small><h3>${id} · ${esc(order.name)}</h3><div style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">${dayBadgeHtml(order.createdAt)}<small class="muted">🕒 ${esc(timeShort(order.createdAt))}</small></div>${order.isReservation && order.reservationDay ? `<span class="chip chip--prep">📅 Reserva: ${esc(order.reservationDay)}${order.reservationTime ? ` · ${esc(order.reservationTime)}` : ''}</span>` : ''}</div><span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div>
