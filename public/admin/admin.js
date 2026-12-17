@@ -3,7 +3,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // Ordenadas por uso diario: lo que el equipo toca cada día va primero.
-  const TABS = [['inicio', 'Inicio'], ['comandas', 'Comandas'], ['clientes', 'Clientes · Exportar'], ['estadisticas', 'Estadísticas'], ['productos', 'Productos'], ['tasa', 'Tasa y datos'], ['ofertas', 'Ofertas y avisos'], ['temas', 'Temas'], ['qr', 'QR y enlaces'], ['horario', 'Horario'], ['cupones', 'Cupones'], ['flyers', 'Flyers'], ['comentarios', 'Comentarios']];
+  const TABS = [['inicio', 'Inicio'], ['comandas', 'Comandas'], ['dulce', 'Cochi Dulce'], ['clientes', 'Clientes · Exportar'], ['estadisticas', 'Estadísticas'], ['productos', 'Productos'], ['tasa', 'Tasa y datos'], ['ofertas', 'Ofertas y avisos'], ['temas', 'Temas'], ['qr', 'QR y enlaces'], ['horario', 'Horario'], ['cupones', 'Cupones'], ['flyers', 'Flyers'], ['comentarios', 'Comentarios']];
   /* ---------- Estados de la comanda ---------- */
   const ACTIVE_STATUSES = ['confirmed', 'preparing', 'ready', 'delivered'];
   const hasTotal = o => o.finalTotalUSD !== null && o.finalTotalUSD !== undefined;
@@ -148,7 +148,7 @@
   }
   const csvNumber = n => (Number(n) || 0).toFixed(2).replace('.', ',');
   const yesterday = () => new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
-  let customerExportFilter = 'all', salesReportPeriod = 'hoy', salesReportStatus = 'validas', salesCustomDate = yesterday(), customerCustomDate = yesterday(), currentReportHtml = '', currentReportFilename = 'reporte-cochi.html';
+  let customerExportFilter = 'all', salesReportPeriod = 'hoy', salesReportStatus = 'validas', salesCustomDate = yesterday(), customerCustomDate = yesterday(), dulcePeriod = 'esta_semana', currentReportHtml = '', currentReportFilename = 'reporte-cochi.html';
   let editorState = null;
   const SOURCE_LABELS = { whatsapp: '💬 WhatsApp', llamada: '📞 Llamada', mostrador: '🏪 En persona / Mostrador', web: '🌐 Menú Web' };
   const sourceLabel = s => SOURCE_LABELS[s] || '💬 WhatsApp';
@@ -249,17 +249,144 @@
     const range = salesReportRange(salesReportPeriod);
     return orders.filter(o => {
       if (!o || !range.match(o)) return false;
+      if (!splitOrderByBrand(o).hasCochi) return false;
       if (salesReportStatus === 'confirmadas') return isConfirmed(o);
       if (salesReportStatus === 'validas') return !isCancelled(o);
       return true;
     });
   }
-  function formatOrderDishes(order, separator = ' · ') {
-    return (order.items || []).map(it => {
+  const normBrandText = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  function isDulceProduct(prod) {
+    if (!prod) return false;
+    if (prod.brand === 'dulce') return true;
+    if (prod.brand === 'cochi') return false;
+    const cat = normBrandText(prod.category);
+    return cat === 'postres' || cat.includes('cochi dulce');
+  }
+  function isDulceItem(item) {
+    if (!item) return false;
+    if (item.brand === 'dulce') return true;
+    if (item.brand === 'cochi') return false;
+    const slug = String(item.slug || '').trim().toLowerCase();
+    const nameNorm = normBrandText(item.name);
+    const catalog = Array.isArray(data?.products) ? data.products : [];
+    const matched = catalog.find(p => (slug && slug !== 'manual' && p.slug === slug) || (nameNorm && normBrandText(p.name) === nameNorm));
+    if (matched) return isDulceProduct(matched);
+    return /\b(marquesa|brownie|cochi\s*dulce)\b/.test(nameNorm);
+  }
+  function itemLineAmount(it) {
+    return round2(Number(it?.lineTotal ?? (Number(it?.unitPrice || 0) * Number(it?.quantity || 1))) || 0);
+  }
+  // Separa los productos propios de Cochi de los postres de Cochi Dulce (empresa aparte donde Cochi gana $0).
+  function splitOrderByBrand(order) {
+    const allItems = Array.isArray(order?.items) ? order.items : [];
+    if (!allItems.length) {
+      const net = Math.max(0, round2(Number(order?.total ?? order?.productsTotal) || 0));
+      const deliv = order?.mode === 'pickup' ? 0 : Math.max(0, round2(Number(order?.deliveryFeeUSD) || 0));
+      return {
+        cochiItems: [], dulceItems: [], hasCochi: true, hasDulce: false,
+        cochiUnits: 0, dulceUnits: 0,
+        cochiGross: net, cochiDiscount: round2(Number(order?.discount) || 0), cochiNet: net,
+        dulceTotal: 0, deliveryFee: deliv,
+        cochiExportPaid: round2(net + deliv),
+        customerTotalPaid: round2(Number(order?.finalTotalUSD ?? (net + deliv)) || 0)
+      };
+    }
+    const cochiItems = [];
+    const dulceItems = [];
+    allItems.forEach(it => { if (isDulceItem(it)) dulceItems.push(it); else cochiItems.push(it); });
+    const cochiGross = round2(cochiItems.reduce((s, it) => s + itemLineAmount(it), 0));
+    const dulceTotal = round2(dulceItems.reduce((s, it) => s + itemLineAmount(it), 0));
+    const cochiUnits = cochiItems.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+    const dulceUnits = dulceItems.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+    const rawDiscount = Math.max(0, round2(Number(order?.discount) || 0));
+    const cochiDiscount = Math.min(cochiGross, rawDiscount);
+    const cochiNet = dulceItems.length === 0 && order?.total !== undefined
+      ? Math.max(0, round2(Number(order.total) || 0))
+      : round2(Math.max(0, cochiGross - cochiDiscount));
+    const deliveryFee = order?.mode === 'pickup' ? 0 : Math.max(0, round2(Number(order?.deliveryFeeUSD) || 0));
+    const customerTotalPaid = hasTotal(order)
+      ? round2(Number(order.finalTotalUSD) || 0)
+      : round2(cochiNet + dulceTotal + deliveryFee);
+    return {
+      cochiItems,
+      dulceItems,
+      hasCochi: cochiItems.length > 0,
+      hasDulce: dulceItems.length > 0,
+      cochiUnits,
+      dulceUnits,
+      cochiGross,
+      cochiDiscount,
+      cochiNet,
+      dulceTotal,
+      deliveryFee,
+      cochiExportPaid: round2(cochiNet + deliveryFee),
+      customerTotalPaid
+    };
+  }
+  const cochiOnlyOrders = list => (Array.isArray(list) ? list : []).filter(o => o && splitOrderByBrand(o).hasCochi);
+  function recentDaysList(count = 7) {
+    return Array.from({ length: count }, (_, offset) => {
+      const ymd = new Date(Date.now() - offset * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+      const wk = weekdayLabel(ymd);
+      const dm = dateShort(ymd).slice(0, 5);
+      return {
+        ymd,
+        offset,
+        weekday: wk,
+        dm,
+        pillLabel: offset === 0 ? `📅 Hoy (${wk})` : offset === 1 ? `📆 Ayer (${wk})` : `${wk} ${dm}`,
+        fullLabel: formatYmdWithDay(ymd)
+      };
+    });
+  }
+  function renderDatePickerAndWhatsAppBox({ context, selectedDate }) {
+    const target = selectedDate || yesterday();
+    const inputId = context === 'comandas' ? 'comandasCustomDateInput' : context === 'sales' ? 'salesCustomDateInput' : 'customerCustomDateInput';
+    const recentPills = recentDaysList(7).map(d => `<button type="button" class="fchip fchip--sub${target === d.ymd ? ' is-on' : ''}" data-act="pickContextDate" data-context="${esc(context)}" data-date="${esc(d.ymd)}">${esc(d.pillLabel)}</button>`).join('');
+    return `<div class="date-order-box">
+      <div class="date-order-box__days">
+        <small>📌 Elegir día rápido (ej. si hoy es sábado y quieres ver o anotar del jueves):</small>
+        <div class="filters">${recentPills}</div>
+      </div>
+      <div class="date-order-box__bar">
+        <label class="field" style="max-width:230px">O elegir fecha en calendario<input type="date" id="${inputId}" value="${esc(target)}"></label>
+        <div class="date-order-box__info">${dayBadgeHtml(target)}</div>
+        <div class="date-order-box__actions">
+          <button type="button" class="btn btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(target)}">💬 + Hacer orden de WhatsApp del ${esc(weekdayLabel(target))} (${esc(dateShort(target).slice(0, 5))})</button>
+          <button type="button" class="btn btn--small" data-act="openNewOrderModal" data-preset-source="mostrador" data-default-date="${esc(target)}">🏪 + Mostrador / Llamada de ese día</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  function caracasWeekInfo(value) {
+    const ymd = /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : caracasDayString(value || new Date().toISOString());
+    const base = new Date(`${ymd || today()}T12:00:00-04:00`);
+    const wk = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Caracas', weekday: 'short' }).format(base);
+    const dayIdx = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wk);
+    // Semana de Lunes a Domingo
+    const monOffset = dayIdx === 0 ? -6 : (1 - dayIdx);
+    const monDate = new Date(base.getTime() + monOffset * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+    const sunDate = new Date(base.getTime() + (monOffset + 6) * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+    return {
+      weekKey: monDate,
+      monDate,
+      sunDate,
+      label: `Semana del Lun ${dateShort(monDate).slice(0, 5)} al Dom ${dateShort(sunDate)}`
+    };
+  }
+  function formatOrderDishes(order, separator = ' · ', { onlyBrand = '' } = {}) {
+    const items = (order.items || []).filter(it => {
+      if (onlyBrand === 'cochi') return !isDulceItem(it);
+      if (onlyBrand === 'dulce') return isDulceItem(it);
+      return true;
+    });
+    return items.map(it => {
       const opts = (it.options || []).map(o => `${o.groupName}: ${o.choiceLabel}${Number(o.quantity) > 1 ? ` x${o.quantity}` : ''}`).join(', ');
       const note = it.note ? ` [Nota: ${it.note}]` : '';
-      const lineAmt = moneyText(it.lineTotal ?? (Number(it.unitPrice || 0) * Number(it.quantity || 1)));
-      return `${it.quantity}x ${it.name}${opts ? ` (${opts})` : ''}${note} (${lineAmt})`;
+      const lineAmt = moneyText(itemLineAmount(it));
+      const dulceTag = !onlyBrand && isDulceItem(it) ? ' [Cochi Dulce]' : '';
+      return `${it.quantity}x ${it.name}${dulceTag}${opts ? ` (${opts})` : ''}${note} (${lineAmt})`;
     }).join(separator);
   }
   function orderModalityLabel(order) {
@@ -269,8 +396,7 @@
   }
   function orderFulfillmentLabel(order) {
     const st = stageOf(order);
-    if (st === 'delivered') return order.mode === 'pickup' ? '✓ Retirado por el cliente' : '✓ Entregado en destino';
-    if (st === 'ready') return order.mode === 'pickup' ? '¡Listo para retirar!' : '¡Orden lista · En camino!';
+    if (st === 'ready' || st === 'delivered') return order.mode === 'pickup' ? '¡Listo para retirar!' : '¡Orden lista · En camino!';
     if (st === 'preparing') return 'En preparación';
     if (st === 'confirmed') return 'Confirmado';
     if (st === 'cancelled') return 'Cancelado';
@@ -337,7 +463,7 @@
     const all = allDatabaseCustomers();
     const q = customerQuery.trim().toLowerCase();
     const t = today(), y = yesterday();
-    const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+    const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
     const lastAt = c => String((Array.isArray(c.orders) && c.orders[0]?.createdAt) || '');
     const sorters = { recientes: (a, b) => lastAt(b).localeCompare(lastAt(a)), pedidos: (a, b) => (b.orders?.length || 0) - (a.orders?.length || 0), gasto: (a, b) => spent(b) - spent(a), nombre: (a, b) => String(a.name).localeCompare(String(b.name), 'es') };
     return all.filter(c => {
@@ -609,6 +735,7 @@
   const TAB_ICONS = {
     inicio: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg>',
     comandas: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v16l-3-2-3 2-3-2-3 2-3-2V5a2 2 0 0 1 2-2Zm3 5h6m-6 4h6m-6 4h4"/></svg>',
+    dulce: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a4 4 0 0 1 4 4c2 0 3.5 1.5 3.5 3.5S18 14 16 14H8c-2 0-3.5-1.5-3.5-3.5S6 7 8 7a4 4 0 0 1 4-4ZM7 14l1.5 7h7L17 14"/></svg>',
     productos: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0ZM3 11h18M8 19h8M12 4v3"/></svg>',
     tasa: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>',
     horario: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
@@ -986,10 +1113,12 @@
       const s = data.settings, state = storeState();
       const todayOrders = orders.filter(o => isToday(o.createdAt));
       const pending = orders.filter(isPending);
-      const inProgress = orders.filter(o => ['confirmed', 'preparing', 'ready'].includes(stageOf(o)));
-      const soldToday = todayOrders.filter(isConfirmed).reduce((sum, o) => sum + (Number(o.finalTotalUSD) || 0), 0);
+      const inProgress = orders.filter(o => ['confirmed', 'preparing'].includes(stageOf(o)));
+      const soldToday = todayOrders.filter(o => isConfirmed(o) && splitOrderByBrand(o).hasCochi).reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
       const weekAgo = Date.now() - 7 * 86400000, productMap = new Map();
-      orders.filter(o => !isCancelled(o) && new Date(o.createdAt).getTime() >= weekAgo).forEach(o => (o.items || []).forEach(item => productMap.set(item.name, (productMap.get(item.name) || 0) + (Number(item.quantity) || 0))));
+      orders.filter(o => !isCancelled(o) && new Date(o.createdAt).getTime() >= weekAgo).forEach(o => (o.items || []).filter(it => !isDulceItem(it)).forEach(item => productMap.set(item.name, (productMap.get(item.name) || 0) + (Number(item.quantity) || 0))));
+      const curWeekKey = caracasWeekInfo(today()).weekKey;
+      const dulceWeekUnits = orders.filter(o => !isCancelled(o) && caracasWeekInfo(o.createdAt).weekKey === curWeekKey).reduce((sum, o) => sum + splitOrderByBrand(o).dulceUnits, 0);
       const top = [...productMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
       const maxTop = Math.max(1, ...top.map(([, v]) => v));
       const stock = data.products.map((p, i) => ({ p, i })).filter(({ p }) => p.is_visible !== false && !p.is_coming_soon);
@@ -1006,40 +1135,40 @@
       const opsHtml = `<div class="ops-grid">
         <div class="ops-item ${rateOk ? 'ops-item--ok' : 'ops-item--warn'}"><div><strong>Tasa BCV: Bs. ${money(s.usdToVes)}</strong><small>${rateOk ? 'Actualizada con fecha de hoy' : `Fecha ${esc(s.exchangeRateDate)} · no es de hoy`}</small></div>${rateOk ? '<span class="chip chip--on">Al día</span>' : '<button type="button" class="btn btn--small" data-act="today">Poner fecha de hoy</button>'}</div>
         <div class="ops-item ${payOk ? 'ops-item--ok' : 'ops-item--warn'}"><div><strong>Datos para el depósito</strong><small>${payOk ? 'Listos para copiar y enviar por WhatsApp' : 'Aún no has escrito tu Pago Móvil o cuenta'}</small></div><button type="button" class="btn btn--small" data-act="goTab" data-goto="tasa">${payOk ? 'Editar' : 'Configurar'}</button></div>
-        <div class="ops-item ${withPhotoCount === stock.length ? 'ops-item--ok' : ''}"><div><strong>Fotos del menú (${withPhotoCount} de ${stock.length})</strong><small>${withPhotoCount < stock.length ? `Faltan ${stock.length - withPhotoCount} platos por fotografiar` : 'Todos los platos visibles tienen foto'}</small></div><button type="button" class="btn btn--small" data-act="goNoPhoto">Ver sin foto</button></div>
+        <div class="ops-item ops-item--dulce"><div><strong>🍫 Cochi Dulce esta semana</strong><small>${dulceWeekUnits ? `${dulceWeekUnits} postre(s) vendidos (aparte de Cochi)` : 'Sin postres registrados aún esta semana'}</small></div><button type="button" class="btn btn--small" data-act="goTab" data-goto="dulce">Ver Cochi Dulce</button></div>
       </div>`;
-      const pendingList = pending.slice(0, 6).map(o => `<div class="mini-order-row"><button type="button" class="mini-order" data-act="selectAndGoOrder" data-order-id="${esc(o.id)}"><span class="mini-order__id">${esc(o.id)}</span><span class="mini-order__who">${esc(o.name)} · ${esc(sourceLabel(o.source))} · ${o.mode === 'pickup' ? 'Retiro' : 'Delivery'}${o.sector ? ` · ${esc(o.sector)}` : ''}</span><strong>${moneyText(o.total)}</strong><small>${esc(fullDayDateTime(o.createdAt))}</small></button><button type="button" class="btn btn--ready btn--small" data-act="markOrderReady" data-order-id="${esc(o.id)}" title="Marcar orden como lista para que deje de estar pendiente">✓ ¡Orden lista!</button></div>`).join('');
+      const pendingList = pending.slice(0, 6).map(o => `<div class="mini-order-row"><button type="button" class="mini-order" data-act="selectAndGoOrder" data-order-id="${esc(o.id)}"><span class="mini-order__id">${esc(o.id)}</span><span class="mini-order__who">${esc(o.name)} · ${esc(sourceLabel(o.source))} · ${o.mode === 'pickup' ? 'Retiro' : 'Delivery'}${o.sector ? ` · ${esc(o.sector)}` : ''}${splitOrderByBrand(o).hasDulce ? ' · 🍫 Incluye Dulce' : ''}</span><strong>${moneyText(o.total)}</strong><small>${esc(fullDayDateTime(o.createdAt))}</small></button><button type="button" class="btn btn--ready btn--small" data-act="markOrderReady" data-order-id="${esc(o.id)}" title="Marcar orden como lista">✓ ¡Orden lista!</button></div>`).join('');
       const todayValidOrders = todayOrders.filter(o => !isCancelled(o));
       const yesterdayCount = orders.filter(o => !isCancelled(o) && caracasDayString(o.createdAt) === yesterday()).length;
-      const todayRealizedHtml = todayValidOrders.length ? `<h3 class="subheading">✓ Comandas y pedidos realizados hoy (${esc(formatYmdWithDay(today()))} · ${todayValidOrders.length})</h3><div class="mini-orders">${todayValidOrders.slice(0, 8).map(o => `<div class="mini-order-row"><button type="button" class="mini-order" data-act="selectAndGoOrder" data-order-id="${esc(o.id)}"><span class="mini-order__id">${esc(o.id)}</span><span class="mini-order__who">${esc(o.name)} · ${esc(sourceLabel(o.source))} · ${esc(stageLabel(o))}</span><strong>${moneyText(o.finalTotalUSD ?? o.total)}</strong><small>${esc(timeShort(o.createdAt))}</small></button><button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${esc(o.id)}">✏️ Editar</button></div>`).join('')}</div>` : '';
+      const todayRealizedHtml = todayValidOrders.length ? `<h3 class="subheading">✓ Comandas y pedidos realizados hoy (${esc(formatYmdWithDay(today()))} · ${todayValidOrders.length})</h3><div class="mini-orders">${todayValidOrders.slice(0, 8).map(o => `<div class="mini-order-row"><button type="button" class="mini-order" data-act="selectAndGoOrder" data-order-id="${esc(o.id)}"><span class="mini-order__id">${esc(o.id)}</span><span class="mini-order__who">${esc(o.name)} · ${esc(sourceLabel(o.source))} · ${esc(stageLabel(o))}${splitOrderByBrand(o).hasDulce ? ' · 🍫 Con Cochi Dulce' : ''}</span><strong>Neto Cochi: ${moneyText(splitOrderByBrand(o).cochiNet)}</strong><small>${esc(timeShort(o.createdAt))}</small></button><button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${esc(o.id)}">✏️ Editar</button></div>`).join('')}</div>` : '';
       return `<section class="card status-card status-card--${state.kind}"><div class="status-card__main"><span class="status-card__dot" aria-hidden="true"></span><div><small>${greeting}, equipo Cochi · ${esc(longDate)}</small><h2>${esc(state.title)}</h2><p>${esc(state.detail)}</p></div></div><button type="button" class="btn ${s.ordersPaused ? 'btn--red' : 'btn--light'}" data-act="togglePause">${s.ordersPaused ? 'Reanudar pedidos' : 'Pausar pedidos ahora'}</button></section>
         ${opsHtml}
-        <section class="card"><div class="section-head"><div><h2>Hoy en Cochi · ${esc(formatYmdWithDay(today()))}</h2><p class="card__intro">Resumen del día con la hora de Caracas. Aquí puedes ver, registrar y exportar las comandas de hoy o de ayer.</p></div><div class="head-actions"><button type="button" class="btn btn--red" data-act="openNewOrderModal" data-default-date="${today()}">➕ Registrar pedido HOY (Mostrador / Llamada / WhatsApp)</button><button type="button" class="btn btn--small" data-act="openNewOrderModal" data-default-date="${yesterday()}">📆 Registrar pedido de AYER (${esc(weekdayLabel(yesterday()))})</button><button type="button" class="btn btn--ready btn--small" data-act="quickExportTodayExcel">📊 Exportar Hoy (.xls)</button><button type="button" class="btn btn--small" data-act="quickExportTodayPdf">📄 Exportar Hoy (PDF)</button><button type="button" class="btn btn--small" data-act="goTodayOrders">Ver todas las comandas (${orders.filter(o => !isCancelled(o)).length})</button></div></div>
-        <div class="metric-grid metric-grid--4"><div class="metric${pending.length ? ' metric--alert' : ''}"><strong>${pending.length}</strong><span>Por confirmar</span></div><div class="metric"><strong>${inProgress.length}</strong><span>En curso</span></div><div class="metric"><strong>${todayValidOrders.length}</strong><span>Pedidos de hoy (${yesterdayCount} ayer)</span></div><div class="metric"><strong>${moneyText(soldToday)}</strong><span>Confirmado hoy</span></div></div>
+        <section class="card"><div class="section-head"><div><h2>Hoy en Cochi · ${esc(formatYmdWithDay(today()))}</h2><p class="card__intro">Resumen del día con la hora de Caracas (los montos de Cochi excluyen Cochi Dulce).</p></div><div class="head-actions"><button type="button" class="btn btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${today()}">💬 + Orden WhatsApp HOY</button><button type="button" class="btn btn--small" data-act="activateComandasDatePicker">📌 Anotar orden de otro día (ej. Jueves)</button><button type="button" class="btn btn--ready btn--small" data-act="quickExportTodayExcel">📊 Exportar Hoy (.xls)</button><button type="button" class="btn btn--small" data-act="quickExportTodayPdf">📄 Exportar Hoy (PDF)</button><button type="button" class="btn btn--small" data-act="goTodayOrders">Ver comandas (${orders.filter(o => !isCancelled(o)).length})</button></div></div>
+        <div class="metric-grid metric-grid--4"><div class="metric${pending.length ? ' metric--alert' : ''}"><strong>${pending.length}</strong><span>Por confirmar</span></div><div class="metric"><strong>${inProgress.length}</strong><span>En preparación</span></div><div class="metric"><strong>${todayValidOrders.length}</strong><span>Pedidos de hoy (${yesterdayCount} ayer)</span></div><div class="metric"><strong>${moneyText(soldToday)}</strong><span>Confirmado Cochi hoy</span></div></div>
         ${pending.length ? `<h3 class="subheading">Esperan tu confirmación</h3><div class="mini-orders">${pendingList}</div>` : '<p class="empty-ok">Todo al día: no hay pedidos esperando confirmación.</p>'}
         ${todayRealizedHtml}
         <p class="muted live-note"><span class="live-dot" aria-hidden="true"></span> Se actualiza sola cada 30 segundos y suena un aviso con cada pedido nuevo. <button type="button" class="linkbtn" data-act="toggleSound">${soundOn ? 'Apagar sonido' : 'Encender sonido'}</button></p></section>
         <section class="card card--export-hub">
           <div class="section-head">
             <div>
-              <h2>📂 Base de Clientes, Ventas Manuales y Exportación (Excel · PDF)</h2>
-              <p class="card__intro">Acceso rápido para <strong>anotar clientes o ventas de hoy o de ayer</strong> (WhatsApp, llamada o mostrador), <strong>editar pedidos</strong> (incluyendo el delivery externo aparte) y <strong>exportar teléfonos, clientes y cierres de ventas en Excel (.xls) o PDF</strong>.</p>
+              <h2>📂 Comandas por Fecha, Cochi Dulce y Exportación (Excel · PDF)</h2>
+              <p class="card__intro">Elige cualquier fecha (por ejemplo, si hoy es sábado y quieres anotar órdenes de WhatsApp del jueves), consulta el apartado separado de <strong>🍫 Cochi Dulce</strong> o exporta los pedidos propios de Cochi en <strong>Excel (.xls) o PDF</strong>.</p>
             </div>
             <div class="export-btns">
               <button type="button" class="btn btn--red" data-act="goTab" data-goto="comandas">🧾 Ver y Exportar Comandas</button>
-              <button type="button" class="btn btn--ready" data-act="goTab" data-goto="estadisticas">📊 Cierre de Ventas (Hoy / Ayer / Mes)</button>
-              <button type="button" class="btn btn--small" data-act="goTab" data-goto="clientes">📂 Base de Clientes y Teléfonos</button>
-              <button type="button" class="btn btn--small" data-act="openNewOrderModal" data-default-date="${yesterday()}">📆 Anotar pedido de Ayer</button>
+              <button type="button" class="btn btn--small" data-act="goTab" data-goto="dulce">🍫 Ver Cochi Dulce (Semanal)</button>
+              <button type="button" class="btn btn--ready" data-act="goTab" data-goto="estadisticas">📊 Cierre de Ventas Cochi</button>
+              <button type="button" class="btn btn--small" data-act="goTab" data-goto="clientes">📂 Base de Clientes</button>
             </div>
           </div>
         </section>
         <section class="card"><div class="section-head"><div><h2>Tasa del día</h2><p class="card__intro">Actualízala antes de abrir. Los precios en bolívares del menú se calculan solos.</p></div>${s.exchangeRateDate === today() ? '<span class="chip chip--on">Fecha de hoy</span>' : '<span class="chip chip--soon">No es de hoy</span>'}</div>
         <div class="row2">${field('Bolívares por 1 USD', 'settings.usdToVes', s.usdToVes, 'type="number" data-t="n" step="0.01" min="0" inputmode="decimal" data-after="bs"')}<div class="row-inline">${field('Fecha de la tasa', 'settings.exchangeRateDate', s.exchangeRateDate, 'type="date"')}<button type="button" class="btn btn--small" data-act="today">Hoy</button></div></div>
         <p class="preview" id="ratePreview">${sample ? `${esc(sample.name)}: $${money(sample.price_usd)} = Bs. ${bs(sample.price_usd)}` : ''}</p></section>
-        <section class="card"><div class="section-head"><div><h2>¿Qué hay hoy?</h2><p class="card__intro">Toca un producto para marcarlo como agotado o disponible. Se publica al pulsar <strong>Guardar cambios</strong>.</p></div><div class="head-actions">${outCount ? `<button type="button" class="btn btn--small" data-act="allStockAvailable">Activar todos (${outCount})</button>` : ''}<span class="chip ${outCount ? 'chip--off' : 'chip--on'}">${outCount ? `${outCount} agotado(s)` : 'Todo disponible'}</span></div></div>
+        <section class="card"><div class="section-head"><div><h2>¿Qué hay hoy? (${withPhotoCount}/${stock.length} con foto)</h2><p class="card__intro">Toca un producto para marcarlo como agotado o disponible. Se publica al pulsar <strong>Guardar cambios</strong>.</p></div><div class="head-actions">${outCount ? `<button type="button" class="btn btn--small" data-act="allStockAvailable">Activar todos (${outCount})</button>` : ''}<span class="chip ${outCount ? 'chip--off' : 'chip--on'}">${outCount ? `${outCount} agotado(s)` : 'Todo disponible'}</span></div></div>
         <div class="toolbar"><input type="search" id="stockSearch" placeholder="Filtrar plato rápido (ej. shawarma, pollo, papas...)" value="${esc(stockQuery)}" aria-label="Filtrar disponibilidad rápida"></div>
-        <div class="stock-grid" id="stockGrid">${filteredStock.map(({ p, i }) => `<label class="stock${p.available === false ? ' is-out' : ''}"><input type="checkbox" data-b="products.${i}.available" data-after="rerender" ${p.available !== false ? 'checked' : ''}><span class="stock__name">${esc(p.name)}</span><small class="stock__meta">${esc(p.category)} · $${money(p.price_usd)}</small><span class="stock__state">${p.available !== false ? 'Disponible' : 'Agotado'}</span></label>`).join('')}</div></section>
-        ${top.length ? `<section class="card"><h2>Lo más pedido esta semana</h2>${top.map(([name, qty]) => `<div class="bar-row"><div><span>${esc(name)}</span><strong>${qty} uds.</strong></div><span class="bar-track"><i style="width:${Math.round(qty / maxTop * 100)}%"></i></span></div>`).join('')}</section>` : ''}`;
+        <div class="stock-grid" id="stockGrid">${filteredStock.map(({ p, i }) => `<label class="stock${p.available === false ? ' is-out' : ''}"><input type="checkbox" data-b="products.${i}.available" data-after="rerender" ${p.available !== false ? 'checked' : ''}><span class="stock__name">${esc(p.name)}${isDulceProduct(p) ? ' <small>🍫</small>' : ''}</span><small class="stock__meta">${esc(p.category)} · $${money(p.price_usd)}</small><span class="stock__state">${p.available !== false ? 'Disponible' : 'Agotado'}</span></label>`).join('')}</div></section>
+        ${top.length ? `<section class="card"><h2>Lo más pedido de Cochi esta semana</h2>${top.map(([name, qty]) => `<div class="bar-row"><div><span>${esc(name)}</span><strong>${qty} uds.</strong></div><span class="bar-track"><i style="width:${Math.round(qty / maxTop * 100)}%"></i></span></div>`).join('')}</section>` : ''}`;
     },
     comandas() {
       const t = today(), y = yesterday();
@@ -1047,21 +1176,19 @@
       const inDateOrders = orders.filter(o => o && dateRange.match(o) && (!ordersToday || isToday(o.createdAt)));
       const countInDate = stage => inDateOrders.filter(o => stageOf(o) === stage).length;
       const validInDateCount = inDateOrders.filter(o => !isCancelled(o)).length;
-      const activeInDateCount = inDateOrders.filter(o => !['delivered', 'cancelled'].includes(stageOf(o))).length;
+      const readyInDateCount = countInDate('ready') + countInDate('delivered');
       const FILTERS = [
         ['todas', 'Todas las válidas', validInDateCount],
         ['pending', 'Por confirmar', countInDate('pending')],
         ['encurso', 'En preparación', countInDate('confirmed') + countInDate('preparing')],
-        ['ready', '¡Listas!', countInDate('ready')],
-        ['delivered', '✓ Entregadas / Retiradas', countInDate('delivered')],
-        ['activas', 'Solo en cocina', activeInDateCount],
+        ['ready', '¡Listas!', readyInDateCount],
         ['cancelled', 'Canceladas', countInDate('cancelled')]
       ];
       const DATE_CHIPS = [
         ['todas', `Todas las fechas (${orders.filter(o => !isCancelled(o)).length})`],
         ['hoy', `📅 Hoy · ${weekdayLabel(t)} ${dateShort(t)} (${orders.filter(o => !isCancelled(o) && caracasDayString(o.createdAt) === t).length})`],
         ['ayer', `📆 Ayer · ${weekdayLabel(y)} ${dateShort(y)} (${orders.filter(o => !isCancelled(o) && caracasDayString(o.createdAt) === y).length})`],
-        ['fecha', `📌 Elegir Fecha${comandasDatePeriod === 'fecha' && comandasCustomDate ? `: ${formatYmdWithDay(comandasCustomDate)}` : ''}`],
+        ['fecha', `📌 Elegir Fecha / Día anterior${comandasDatePeriod === 'fecha' && comandasCustomDate ? `: ${formatYmdWithDay(comandasCustomDate)}` : ''}`],
         ['finde', '🔥 Este Fin de Semana'],
         ['mes', '🗓️ Este Mes']
       ];
@@ -1069,68 +1196,187 @@
       if (!selectedOrderId || !list.some(o => String(o.id) === String(selectedOrderId))) selectedOrderId = list[0]?.id || orders[0]?.id || null;
       const activeOrder = orders.find(o => String(o.id) === String(selectedOrderId)) || list[0] || null;
       const viewValid = list.filter(o => !isCancelled(o));
-      const viewNetCochi = viewValid.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-      const viewExtDeliv = viewValid.reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
-      const viewTotalPaid = viewValid.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0), 0);
+      const viewNetCochi = viewValid.reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
+      const viewDulceInfo = viewValid.reduce((sum, o) => sum + splitOrderByBrand(o).dulceTotal, 0);
+      const viewExtDeliv = viewValid.filter(o => splitOrderByBrand(o).hasCochi).reduce((sum, o) => sum + splitOrderByBrand(o).deliveryFee, 0);
+      const viewTotalCochiExport = viewValid.filter(o => splitOrderByBrand(o).hasCochi).reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
       const dateBar = DATE_CHIPS.map(([id, label]) => `<button type="button" class="fchip${comandasDatePeriod === id ? ' is-on' : ''}" data-act="setComandasDatePeriod" data-period="${id}" aria-pressed="${comandasDatePeriod === id}">${esc(label)}</button>`).join('');
       const filterBar = FILTERS.map(([id, label, n]) => `<button type="button" class="fchip${orderFilter === id ? ' is-on' : ''}" data-act="orderFilter" data-filter="${id}" aria-pressed="${orderFilter === id}">${label}${n ? ` <b>${n}</b>` : ''}</button>`).join('');
       const defaultEntryDate = comandasDatePeriod === 'ayer' ? y : (comandasDatePeriod === 'fecha' && comandasCustomDate ? comandasCustomDate : t);
       const cards = list.slice(0, ordersLimit).map(orderCard).join('');
-      return `<section class="card"><div class="section-head"><div><h2>Comandas y pedidos realizados</h2><p class="card__intro">Aquí aparecen <strong>todas las comandas realizadas</strong> (en cocina y ya entregadas), con su <strong>día de la semana, fecha y hora exacta</strong>. El <strong>servicio de delivery es externo (aparte de Cochi)</strong>. Puedes filtrar por <strong>Hoy, Ayer o cualquier fecha</strong>, anotar pedidos de <strong>mostrador, llamada o WhatsApp</strong> y exportarlos directamente a <strong>Excel (.xls)</strong> o <strong>PDF</strong>.</p></div><div class="head-actions"><button type="button" class="btn btn--red" data-act="openNewOrderModal" data-default-date="${t}">➕ Registrar pedido HOY</button><button type="button" class="btn btn--small" data-act="openNewOrderModal" data-default-date="${y}">📆 Registrar pedido de AYER (${esc(weekdayLabel(y))})</button><button type="button" class="btn btn--ready btn--small" data-act="exportComandasExcel">📊 Exportar a Excel (.xls)</button><button type="button" class="btn btn--small" data-act="exportComandasPdf">📄 Exportar a PDF</button><button type="button" class="btn btn--small" data-act="exportOrders">🗄️ CSV</button><button type="button" class="btn btn--small" data-act="toggleCompactOrders" aria-pressed="${compactOrders}">${compactOrders ? 'Vista detallada' : 'Vista compacta'}</button><button type="button" class="btn btn--small" data-act="refreshOrders">Actualizar</button></div></div>
+      return `<section class="card"><div class="section-head"><div><h2>Comandas y pedidos</h2><p class="card__intro">Aquí ves todos los pedidos entrantes (incluyendo si llevan algún postre de <strong>🍫 Cochi Dulce</strong> para saber qué pidió el cliente). <strong>Al exportar estas comandas a Excel, PDF o CSV solo se exportan las ventas de Cochi</strong> (Cochi Dulce se excluye automáticamente porque es empresa aparte y tiene su propia pestaña).</p></div><div class="head-actions"><button type="button" class="btn btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(defaultEntryDate)}">💬 + Hacer orden WhatsApp (${esc(formatYmdWithDay(defaultEntryDate))})</button><button type="button" class="btn btn--small" data-act="activateComandasDatePicker">📌 Elegir otro día (ej. Jueves)</button><button type="button" class="btn btn--ready btn--small" data-act="exportComandasExcel">📊 Exportar Cochi (.xls)</button><button type="button" class="btn btn--small" data-act="exportComandasPdf">📄 Exportar Cochi (PDF)</button><button type="button" class="btn btn--small" data-act="exportOrders">🗄️ CSV</button><button type="button" class="btn btn--small" data-act="toggleCompactOrders" aria-pressed="${compactOrders}">${compactOrders ? 'Vista detallada' : 'Vista compacta'}</button><button type="button" class="btn btn--small" data-act="refreshOrders">Actualizar</button></div></div>
         <div class="quick-entry-bar">
-          <span>⚡ Anotar rápido (${esc(formatYmdWithDay(defaultEntryDate))}):</span>
+          <span>⚡ Anotar pedido para <strong>${esc(formatYmdWithDay(defaultEntryDate))}</strong>:</span>
+          <button type="button" class="btn btn--s btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(defaultEntryDate)}">💬 Por WhatsApp</button>
           <button type="button" class="btn btn--s" data-act="openNewOrderModal" data-preset-source="mostrador" data-default-date="${esc(defaultEntryDate)}">🏪 En Mostrador</button>
           <button type="button" class="btn btn--s" data-act="openNewOrderModal" data-preset-source="llamada" data-default-date="${esc(defaultEntryDate)}">📞 Por Llamada</button>
-          <button type="button" class="btn btn--s" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(defaultEntryDate)}">💬 Por WhatsApp</button>
-          <button type="button" class="btn btn--s" data-act="openNewOrderModal" data-preset-source="mostrador" data-default-date="${y}">📆 Mostrador de Ayer</button>
+          <button type="button" class="btn btn--s" data-act="activateComandasDatePicker">📌 Cambiar fecha (Jueves, Viernes...)</button>
         </div>
         <div class="filters" role="group" aria-label="Filtrar comandas por fecha o día">${dateBar}</div>
-        ${comandasDatePeriod === 'fecha' ? `<div class="toolbar"><label class="field" style="max-width:320px">Elegir fecha exacta de las comandas<input type="date" id="comandasCustomDateInput" value="${esc(comandasCustomDate || y)}"></label><span class="day-badge">${esc(formatYmdWithDay(comandasCustomDate || y))}</span></div>` : ''}
-        <div class="metric-grid metric-grid--4"><div class="metric${countInDate('pending') ? ' metric--alert' : ''}"><strong>${list.length}</strong><span>Comandas en vista (${countInDate('pending')} por conf. · ${countInDate('delivered')} entregadas)</span></div><div class="metric metric--ready"><strong>${moneyText(viewNetCochi)}</strong><span>💰 Ingreso Neto Cochi (${esc(dateRange.label)})</span></div><div class="metric"><strong>${moneyText(viewExtDeliv)}</strong><span>🛵 Delivery Externo Aparte</span></div><div class="metric"><strong>${moneyText(viewTotalPaid)}</strong><span>🧾 Total Cobrado Clientes</span></div></div>
+        ${comandasDatePeriod === 'fecha' ? renderDatePickerAndWhatsAppBox({ context: 'comandas', selectedDate: comandasCustomDate || y }) : ''}
+        <div class="metric-grid metric-grid--4"><div class="metric${countInDate('pending') ? ' metric--alert' : ''}"><strong>${list.length}</strong><span>Comandas en vista (${countInDate('pending')} por conf. · ${readyInDateCount} listas)</span></div><div class="metric metric--ready"><strong>${moneyText(viewNetCochi)}</strong><span>💰 Ingreso Neto Cochi (Sin Dulce)</span></div><div class="metric"><strong>${moneyText(viewExtDeliv)}</strong><span>🛵 Delivery Externo Aparte</span></div><div class="metric"><strong>${moneyText(viewTotalCochiExport)}</strong><span>🧾 Total Cochi + Delivery${viewDulceInfo > 0 ? ` (+${moneyText(viewDulceInfo)} Dulce aparte)` : ''}</span></div></div>
         <div class="filters" role="group" aria-label="Filtrar comandas por estado">${filterBar}</div>
-        <div class="toolbar"><input type="search" id="orderSearch" placeholder="Buscar cliente, teléfono, día (ej. viernes, jueves), sector o número..." value="${esc(orderQuery)}" aria-label="Buscar comandas"><label class="chk chk--pill"><input type="checkbox" id="ordersToday" ${ordersToday ? 'checked' : ''}> Solo hoy</label></div>
-        <p class="muted live-note"><span class="live-dot" aria-hidden="true"></span> Mostrando: <strong>${esc(dateRange.label)}</strong> · ${list.length} comanda(s) lista(s) para ver o exportar. <button type="button" class="linkbtn" data-act="toggleSound">${soundOn ? 'Sonido de aviso: activado' : 'Sonido de aviso: apagado'}</button></p></section>
-        ${cards ? `<div class="pos-orders-layout"><div class="orders-list${compactOrders ? ' orders-list--compact' : ''}">${cards}</div>${activeOrder ? renderOrderInvoicePanel(activeOrder) : ''}</div>` : `<section class="card"><p class="muted">${orders.length ? `No hay comandas en "${esc(dateRange.label)}" con este filtro. Pulsa "Todas las fechas" o "Todas las válidas" arriba para ver todo el historial, o registra un pedido con los botones de arriba.` : 'Todavía no hay pedidos. Pulsa "➕ Registrar pedido HOY" o "📆 Registrar pedido de AYER" para anotar pedidos de mostrador, llamada o WhatsApp.'}</p></section>`}${list.length > ordersLimit ? `<button type="button" class="btn btn--small" data-act="loadMoreOrders">Mostrar ${Math.min(50, list.length - ordersLimit)} pedidos más</button>` : ''}`;
+        <div class="toolbar"><input type="search" id="orderSearch" placeholder="Buscar cliente, teléfono, día (ej. jueves, viernes), sector o número..." value="${esc(orderQuery)}" aria-label="Buscar comandas"><label class="chk chk--pill"><input type="checkbox" id="ordersToday" ${ordersToday ? 'checked' : ''}> Solo hoy</label></div>
+        <p class="muted live-note"><span class="live-dot" aria-hidden="true"></span> Mostrando: <strong>${esc(dateRange.label)}</strong> · ${cochiOnlyOrders(list).length} comanda(s) de Cochi lista(s) para exportar. <button type="button" class="linkbtn" data-act="toggleSound">${soundOn ? 'Sonido de aviso: activado' : 'Sonido de aviso: apagado'}</button></p></section>
+        ${cards ? `<div class="pos-orders-layout"><div class="orders-list${compactOrders ? ' orders-list--compact' : ''}">${cards}</div>${activeOrder ? renderOrderInvoicePanel(activeOrder) : ''}</div>` : `<section class="card"><p class="muted">${orders.length ? `No hay comandas registradas en "${esc(dateRange.label)}". Si hicieron pedidos por WhatsApp ese día, anótalos aquí mismo:` : 'Todavía no hay pedidos registrados.'}</p><div class="row" style="margin-top:8px"><button type="button" class="btn btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(defaultEntryDate)}">💬 + Hacer orden de WhatsApp (${esc(formatYmdWithDay(defaultEntryDate))})</button><button type="button" class="btn btn--small" data-act="openNewOrderModal" data-preset-source="mostrador" data-default-date="${esc(defaultEntryDate)}">🏪 + Mostrador / Llamada (${esc(formatYmdWithDay(defaultEntryDate))})</button></div></section>`}${list.length > ordersLimit ? `<button type="button" class="btn btn--small" data-act="loadMoreOrders">Mostrar ${Math.min(50, list.length - ordersLimit)} pedidos más</button>` : ''}`;
+    },
+    dulce() {
+      const t = today();
+      const curWeek = caracasWeekInfo(t);
+      const prevWeekAnchor = new Date(Date.now() - 7 * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+      const prevWeek = caracasWeekInfo(prevWeekAnchor);
+      const monthPrefix = t.slice(0, 7);
+      const allDulceEntries = orders
+        .filter(o => o && !isCancelled(o))
+        .map(o => {
+          const sp = splitOrderByBrand(o);
+          if (!sp.hasDulce) return null;
+          return {
+            order: o,
+            dulceItems: sp.dulceItems,
+            dulceUnits: sp.dulceUnits,
+            dulceTotal: sp.dulceTotal,
+            week: caracasWeekInfo(o.createdAt)
+          };
+        })
+        .filter(Boolean);
+
+      const matchPeriod = entry => {
+        if (dulcePeriod === 'esta_semana') return entry.week.weekKey === curWeek.weekKey;
+        if (dulcePeriod === 'semana_pasada') return entry.week.weekKey === prevWeek.weekKey;
+        if (dulcePeriod === 'mes') return caracasDayString(entry.order.createdAt).startsWith(monthPrefix);
+        return true;
+      };
+      const periodLabel = dulcePeriod === 'esta_semana'
+        ? `Esta semana (${curWeek.label.replace('Semana del ', '')})`
+        : dulcePeriod === 'semana_pasada'
+          ? `Semana pasada (${prevWeek.label.replace('Semana del ', '')})`
+          : dulcePeriod === 'mes'
+            ? `Este mes (${t.slice(0, 7)})`
+            : 'Todas las semanas';
+
+      const filtered = allDulceEntries.filter(matchPeriod);
+      const totalUnits = filtered.reduce((sum, e) => sum + e.dulceUnits, 0);
+      const totalUsd = round2(filtered.reduce((sum, e) => sum + e.dulceTotal, 0));
+      const buyerKeys = new Set(filtered.map(e => String(e.order.phone || '').replace(/\D/g, '').slice(-10) || String(e.order.name || e.order.id).toLowerCase()));
+
+      const byDessert = new Map();
+      filtered.forEach(e => e.dulceItems.forEach(it => {
+        const cur = byDessert.get(it.name) || { qty: 0, usd: 0 };
+        cur.qty += Number(it.quantity) || 0;
+        cur.usd = round2(cur.usd + itemLineAmount(it));
+        byDessert.set(it.name, cur);
+      }));
+      const dessertRanking = [...byDessert.entries()].sort((a, b) => b[1].qty - a[1].qty);
+      const maxDessertQty = Math.max(1, ...dessertRanking.map(([, v]) => v.qty));
+
+      const byWeek = new Map();
+      filtered.forEach(e => {
+        const key = e.week.weekKey;
+        if (!byWeek.has(key)) byWeek.set(key, { label: e.week.label, units: 0, usd: 0, list: [] });
+        const grp = byWeek.get(key);
+        grp.units += e.dulceUnits;
+        grp.usd = round2(grp.usd + e.dulceTotal);
+        grp.list.push(e);
+      });
+      const weekGroupsHtml = [...byWeek.entries()]
+        .sort((a, b) => b[0].localeCompare(a[0]))
+        .map(([, grp]) => {
+          const rows = grp.list.map(e => {
+            const o = e.order;
+            const phoneFmt = o.phone && /\d/.test(o.phone) ? `+${waPhone(o.phone)}` : (o.phone || 'Sin teléfono');
+            const itemsTxt = e.dulceItems.map(it => `${it.quantity}× ${it.name} (${moneyText(itemLineAmount(it))})`).join(' · ');
+            return `<tr>
+              <td>${dayBadgeHtml(o.createdAt)}<br><small class="muted">🕒 ${esc(timeShort(o.createdAt))}</small></td>
+              <td><strong>${esc(o.name || 'Cliente')}</strong><br><small class="muted">${esc(phoneFmt)} · ${esc(sourceLabel(o.source))}</small></td>
+              <td><strong>${esc(itemsTxt)}</strong></td>
+              <td style="text-align:center"><strong>${e.dulceUnits}</strong></td>
+              <td style="text-align:right"><strong>${moneyText(e.dulceTotal)}</strong></td>
+            </tr>`;
+          }).join('');
+          return `<section class="card dulce-week-card">
+            <div class="section-head">
+              <div>
+                <h3>🗓️ ${esc(grp.label)}</h3>
+                <p class="muted" style="margin:2px 0 0">${grp.list.length} compra(s) · <strong>${grp.units} postre(s) vendidos</strong></p>
+              </div>
+              <span class="badge badge--dulce">🍫 ${grp.units} vendidos · ${moneyText(grp.usd)}</span>
+            </div>
+            <div class="db-table-wrap">
+              <table class="db-table">
+                <thead><tr><th>Día y fecha</th><th>Quién compró</th><th>Qué compró de Cochi Dulce</th><th style="text-align:center">Cant.</th><th style="text-align:right">Monto Dulce</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          </section>`;
+        }).join('');
+
+      const periodPills = [
+        ['esta_semana', `📅 Esta semana (${allDulceEntries.filter(e => e.week.weekKey === curWeek.weekKey).reduce((s, e) => s + e.dulceUnits, 0)} uds.)`],
+        ['semana_pasada', `📆 Semana pasada (${allDulceEntries.filter(e => e.week.weekKey === prevWeek.weekKey).reduce((s, e) => s + e.dulceUnits, 0)} uds.)`],
+        ['mes', '🗓️ Este mes'],
+        ['todo', `📚 Todas las semanas (${allDulceEntries.reduce((s, e) => s + e.dulceUnits, 0)} uds.)`]
+      ].map(([id, lbl]) => `<button type="button" class="fchip${dulcePeriod === id ? ' is-on' : ''}" data-act="setDulcePeriod" data-period="${id}" aria-pressed="${dulcePeriod === id}">${esc(lbl)}</button>`).join('');
+
+      return `<section class="card card--dulce-hub">
+        <div class="section-head">
+          <div>
+            <h2>🍫 Cochi Dulce · Ventas por Semana</h2>
+            <p class="card__intro">Apartado independiente para ver de un vistazo <strong>cuántos postres de Cochi Dulce se vendieron y quién compró cada semana</strong>. Como Cochi Dulce es una empresa aparte, <strong>estos montos no entran en las ganancias de Cochi ni aparecen al exportar las comandas de Cochi</strong>.</p>
+          </div>
+          <div class="head-actions">
+            <button type="button" class="btn btn--dulce" data-act="openNewDulceOrderModal">🍫 + Anotar compra de Cochi Dulce</button>
+            <button type="button" class="btn btn--small" data-act="copyDulceSummary">📋 Copiar resumen semanal</button>
+            <button type="button" class="btn btn--small" data-act="exportDulcePdf">📄 Guardar PDF Dulce</button>
+          </div>
+        </div>
+        <div class="filters" role="group" aria-label="Filtrar semanas de Cochi Dulce">${periodPills}</div>
+        <div class="metric-grid">
+          <div class="metric metric--dulce"><strong>${totalUnits} uds.</strong><span>🍫 Postres vendidos (${esc(periodLabel)})</span></div>
+          <div class="metric"><strong>${buyerKeys.size}</strong><span>👥 Clientes que compraron (${filtered.length} pedidos)</span></div>
+          <div class="metric"><strong>${moneyText(totalUsd)}</strong><span>💵 Total de Cochi Dulce (Empresa aparte · $0 Cochi)</span></div>
+        </div>
+        ${dessertRanking.length ? `<div class="dulce-breakdown"><h4>¿Cuántos se vendieron de cada postre?</h4>${dessertRanking.map(([name, info]) => `<div class="bar-row"><div><span>🍫 <strong>${esc(name)}</strong></span><strong>${info.qty} vendidos · ${moneyText(info.usd)}</strong></div><span class="bar-track bar-track--dulce"><i style="width:${Math.round(info.qty / maxDessertQty * 100)}%"></i></span></div>`).join('')}</div>` : ''}
+      </section>
+      ${weekGroupsHtml || `<section class="card"><p class="muted">No hay ventas de <strong>Cochi Dulce</strong> registradas en <strong>${esc(periodLabel)}</strong>. Cuando un cliente pida un postre desde el menú web (o lo anotes manualmente), aparecerá aquí automáticamente con su nombre y semana.</p></section>`}`;
     },
     estadisticas() {
       const repRange = salesReportRange(salesReportPeriod);
       const repList = salesReportOrders();
-      const repProductsSum = repList.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-      const repProductsBs = repList.reduce((sum, o) => sum + ((Number(o.total ?? o.productsTotal) || 0) * orderRate(o)), 0);
-      const repDeliverySum = repList.reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
-      const repDeliveryBs = repList.reduce((sum, o) => sum + ((o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)) * orderRate(o)), 0);
-      const repGrandUsd = repList.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0), 0);
-      const repGrandBs = repList.reduce((sum, o) => {
-        const amt = Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0;
-        return sum + amt * orderRate(o);
-      }, 0);
-      const repUnits = repList.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
+      const repProductsSum = repList.reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
+      const repProductsBs = repList.reduce((sum, o) => sum + (splitOrderByBrand(o).cochiNet * orderRate(o)), 0);
+      const repDeliverySum = repList.reduce((sum, o) => sum + splitOrderByBrand(o).deliveryFee, 0);
+      const repDeliveryBs = repList.reduce((sum, o) => sum + (splitOrderByBrand(o).deliveryFee * orderRate(o)), 0);
+      const repGrandUsd = repList.reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
+      const repGrandBs = repList.reduce((sum, o) => sum + (splitOrderByBrand(o).cochiExportPaid * orderRate(o)), 0);
+      const repUnits = repList.reduce((sum, o) => sum + splitOrderByBrand(o).cochiUnits, 0);
       const repPickup = repList.filter(o => o.mode === 'pickup').length;
       const repDelivery = repList.length - repPickup;
       const PERIOD_BTNS = [
         ['hoy', '📅 Ventas de Hoy'],
         ['ayer', '📆 Ventas de Ayer'],
-        ['fecha', '📌 Elegir Fecha'],
+        ['fecha', '📌 Elegir Fecha / Día anterior'],
         ['finde', '🔥 Este Fin de Semana'],
         ['mes', '🗓️ Este Mes'],
         ['7dias', 'Últimos 7 días'],
         ['todo', 'Todo el historial']
       ].map(([id, lbl]) => `<button type="button" class="fchip${salesReportPeriod === id ? ' is-on' : ''}" data-act="setSalesReportPeriod" data-period="${id}" aria-pressed="${salesReportPeriod === id}">${lbl}</button>`).join('');
       const repRowsHtml = repList.slice(0, 35).map((o) => {
-        const cochiNet = Number(o.total ?? o.productsTotal) || 0;
-        const delivFee = o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0);
-        const paidUsd = Number(o.finalTotalUSD ?? (cochiNet + delivFee)) || 0;
+        const sp = splitOrderByBrand(o);
+        const cochiNet = sp.cochiNet;
+        const delivFee = sp.deliveryFee;
+        const paidUsd = sp.cochiExportPaid;
         const rate = orderRate(o);
         const paidBs = rate > 0 ? `Bs. ${fmtBs(paidUsd * rate)}` : '—';
         return `<tr>
           <td><strong>${esc(o.id)}</strong><br>${dayBadgeHtml(o.createdAt)}<br><small class="muted">🕒 ${esc(timeShort(o.createdAt))}</small> · <span class="pmeta">${esc(sourceLabel(o.source))}</span></td>
           <td><strong>${esc(o.name)}</strong><br><small><code>+${esc(waPhone(o.phone))}</code>${o.sector ? ` · ${esc(o.sector)}` : ''}</small></td>
           <td><strong>${esc(orderModalityLabel(o))}</strong><br><small class="muted">${esc(orderFulfillmentLabel(o))}</small></td>
-          <td><div class="rep-dishes">${esc(formatOrderDishes(o, ' | ')) || 'Sin detalle'}</div>${o.notes ? `<small class="muted">Nota: ${esc(o.notes)}</small>` : ''}</td>
+          <td><div class="rep-dishes">${esc(formatOrderDishes(o, ' | ', { onlyBrand: 'cochi' })) || 'Sin detalle'}</div>${o.notes ? `<small class="muted">Nota: ${esc(o.notes)}</small>` : ''}</td>
           <td style="text-align:right;white-space:nowrap">
             <strong>Neto Cochi: ${moneyText(cochiNet)}</strong><br>
             <small class="muted">${o.mode === 'pickup' ? 'Retiro ($0 delivery)' : (hasTotal(o) || o.deliveryFeeUSD !== null ? `🛵 Delivery externo: ${moneyText(delivFee)}` : '🛵 Delivery por confirmar')}</small><br>
-            <small><strong>Total cliente: ${moneyText(paidUsd)}</strong> (${esc(paidBs)})</small>
+            <small><strong>Total Cochi + Delivery: ${moneyText(paidUsd)}</strong> (${esc(paidBs)})</small>
           </td>
           <td style="text-align:right;white-space:nowrap">
             <button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${esc(o.id)}">✏️ Editar</button>
@@ -1140,22 +1386,22 @@
       const salesReportHub = `<section class="card card--sales-report">
         <div class="section-head">
           <div>
-            <h2>📊 Reporte y Cierre de Ventas (Hoy · Ayer · Fin de Semana · Mes)</h2>
-            <p class="card__intro">El <strong>servicio de delivery es externo (aparte de Cochi)</strong>: aquí ves separado el <strong>Ingreso Neto de Cochi (Comida)</strong> y el <strong>Pago al Servicio de Delivery Externo</strong>, con el <strong>día exacto de la semana y fecha</strong> de cada pedido. Puedes anotar ventas de <strong>hoy o de ayer</strong> (mostrador, llamada o WhatsApp), editarlas y exportarlas en <strong>PDF</strong> o <strong>Excel</strong>.</p>
+            <h2>📊 Reporte y Cierre de Ventas de Cochi (Hoy · Ayer · Elegir Fecha · Mes)</h2>
+            <p class="card__intro">Reporte exclusivo de <strong>Cochi</strong> (los postres de <strong>🍫 Cochi Dulce</strong> quedan excluidos automáticamente y se ven en su propia pestaña). Puedes elegir cualquier día (por ejemplo el jueves pasado), hacer una orden de WhatsApp de ese día y exportarlo en <strong>PDF</strong> o <strong>Excel</strong>.</p>
           </div>
           <div class="head-actions">
-            <button type="button" class="btn btn--red" data-act="openNewOrderModal" data-default-date="${today()}">➕ Registrar venta de HOY</button>
-            <button type="button" class="btn btn--small" data-act="openNewOrderModal" data-default-date="${yesterday()}">📆 Registrar venta de AYER (${esc(weekdayLabel(yesterday()))})</button>
+            <button type="button" class="btn btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(repRange.dateDefault)}">💬 + Hacer orden WhatsApp (${esc(formatYmdWithDay(repRange.dateDefault))})</button>
+            <button type="button" class="btn btn--small" data-act="activateSalesDatePicker">📌 Elegir otro día (ej. Jueves)</button>
           </div>
         </div>
         <div class="filters" role="group" aria-label="Elegir período del reporte de ventas">${PERIOD_BTNS}</div>
+        ${salesReportPeriod === 'fecha' ? renderDatePickerAndWhatsAppBox({ context: 'sales', selectedDate: salesCustomDate || yesterday() }) : ''}
         <div class="export-controls">
           <div class="row2" style="align-items:end">
             <div style="display:grid;gap:10px">
-              ${salesReportPeriod === 'fecha' ? `<label class="field">Elegir día exacto a consultar / exportar<input type="date" id="salesCustomDateInput" value="${esc(salesCustomDate || yesterday())}"></label>` : ''}
-              <label class="field">Período activo: <strong>${esc(repRange.label)}</strong>
+              <label class="field">Período activo: <strong>${esc(repRange.label)}</strong> (Solo ventas de Cochi)
                 <select id="salesReportStatusSelect">
-                  <option value="validas" ${salesReportStatus === 'validas' ? 'selected' : ''}>Todas las ventas válidas (Confirmadas, Listas, Entregadas y Pendientes)</option>
+                  <option value="validas" ${salesReportStatus === 'validas' ? 'selected' : ''}>Todas las ventas válidas de Cochi (Confirmadas, Listas y Pendientes)</option>
                   <option value="confirmadas" ${salesReportStatus === 'confirmadas' ? 'selected' : ''}>Solo ventas con total confirmado / cobrado</option>
                   <option value="todas" ${salesReportStatus === 'todas' ? 'selected' : ''}>Incluir también pedidos cancelados</option>
                 </select>
@@ -1169,28 +1415,28 @@
           </div>
         </div>
         <div class="metric-grid metric-grid--4">
-          <div class="metric"><strong>${repList.length}</strong><span>Pedidos (${repDelivery} Delivery / ${repPickup} Para llevar · Retiro)</span></div>
+          <div class="metric"><strong>${repList.length}</strong><span>Pedidos Cochi (${repDelivery} Delivery / ${repPickup} Para llevar · Retiro)</span></div>
           <div class="metric metric--ready"><strong>${moneyText(repProductsSum)}</strong><span>💰 Ingreso Neto Cochi (${repProductsBs > 0 ? `Bs. ${fmtBs(repProductsBs)}` : `${repUnits} platos`})</span></div>
           <div class="metric"><strong>${moneyText(repDeliverySum)}</strong><span>🛵 Servicio Delivery Externo (${repDelivery} envíos${repDeliveryBs > 0 ? ` · Bs. ${fmtBs(repDeliveryBs)}` : ''})</span></div>
-          <div class="metric"><strong>${moneyText(repGrandUsd)}</strong><span>🧾 Total Cobrado Clientes (${repGrandBs > 0 ? `Bs. ${fmtBs(repGrandBs)}` : 'Comida + Delivery'})</span></div>
+          <div class="metric"><strong>${moneyText(repGrandUsd)}</strong><span>🧾 Total Cochi + Delivery (${repGrandBs > 0 ? `Bs. ${fmtBs(repGrandBs)}` : 'Sin Cochi Dulce'})</span></div>
         </div>
-        ${repList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>Comanda / Fecha / Canal</th><th>Cliente / Teléfono</th><th>Modalidad (Para llevar / Delivery externo)</th><th>Todo lo que pidió</th><th style="text-align:right">Neto Cochi / Delivery / Total</th><th style="text-align:right">Acción</th></tr></thead><tbody>${repRowsHtml}</tbody></table>${repList.length > 35 ? `<p class="muted" style="margin:8px 0 0">Mostrando las primeras 35 de ${repList.length} ventas. Al exportar a PDF o Excel se incluyen las ${repList.length} ventas completas.</p>` : ''}</div>` : `<p class="muted">No hay ventas registradas en <strong>${esc(repRange.label)}</strong>. Pulsa <strong>➕ Agregar venta / cliente</strong> arriba si deseas anotar pedidos de ese día y exportarlos ahora.</p>`}
+        ${repList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>Comanda / Fecha / Canal</th><th>Cliente / Teléfono</th><th>Modalidad (Para llevar / Delivery externo)</th><th>Todo lo que pidió (Solo Cochi)</th><th style="text-align:right">Neto Cochi / Delivery / Total</th><th style="text-align:right">Acción</th></tr></thead><tbody>${repRowsHtml}</tbody></table>${repList.length > 35 ? `<p class="muted" style="margin:8px 0 0">Mostrando las primeras 35 de ${repList.length} ventas. Al exportar a PDF o Excel se incluyen las ${repList.length} ventas completas.</p>` : ''}</div>` : `<p class="muted">No hay ventas de Cochi registradas en <strong>${esc(repRange.label)}</strong>.</p><div class="row" style="margin-top:8px"><button type="button" class="btn btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(repRange.dateDefault)}">💬 + Hacer orden de WhatsApp (${esc(formatYmdWithDay(repRange.dateDefault))})</button><button type="button" class="btn btn--small" data-act="openNewOrderModal" data-preset-source="mostrador" data-default-date="${esc(repRange.dateDefault)}">🏪 + Mostrador / Llamada de ese día</button></div>`}
       </section>`;
       const cutoff = statsPeriod === 'all' ? 0 : Date.now() - Number(statsPeriod) * 86400000;
-      const filtered = orders.filter(o => !cutoff || new Date(o.createdAt).getTime() >= cutoff);
+      const filtered = cochiOnlyOrders(orders).filter(o => !cutoff || new Date(o.createdAt).getTime() >= cutoff);
       const confirmed = filtered.filter(isConfirmed);
       const cancelledCount = filtered.filter(isCancelled).length;
       const pending = filtered.length - confirmed.length - cancelledCount;
       const salesByDay = new Map();
-      confirmed.forEach(o => { const key = new Date(o.createdAt).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }); salesByDay.set(key, (salesByDay.get(key) || 0) + (Number(o.finalTotalUSD) || 0)); });
+      confirmed.forEach(o => { const key = new Date(o.createdAt).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }); salesByDay.set(key, (salesByDay.get(key) || 0) + splitOrderByBrand(o).cochiExportPaid); });
       const lastDays = Array.from({ length: 14 }, (_, k) => { const d = new Date(Date.now() - (13 - k) * 86400000); const key = d.toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }); return [new Intl.DateTimeFormat('es-VE', { timeZone: 'America/Caracas', weekday: 'short', day: 'numeric' }).format(d), salesByDay.get(key) || 0]; });
-      const revenue = confirmed.reduce((sum, o) => sum + (Number(o.finalTotalUSD) || 0), 0);
+      const revenue = confirmed.reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
       const avg = confirmed.length ? revenue / confirmed.length : 0;
       const productMap = new Map(), hourMap = new Map(), dayMap = new Map(), windowMap = new Map();
       for (const order of filtered.filter(o => !isCancelled(o))) {
-        for (const item of (order.items || [])) {
+        for (const item of (order.items || []).filter(it => !isDulceItem(it))) {
           const entry = productMap.get(item.name) || { qty: 0, total: 0 };
-          entry.qty += Number(item.quantity) || 0; entry.total += Number(item.lineTotal ?? Number(item.unitPrice || 0) * Number(item.quantity || 1)) || 0;
+          entry.qty += Number(item.quantity) || 0; entry.total += itemLineAmount(item);
           productMap.set(item.name, entry);
         }
         if (!order.createdAt) continue;
@@ -1227,7 +1473,7 @@
       const q = customerQuery.trim().toLowerCase();
       const allDb = allDatabaseCustomers();
       const t = today(), y = yesterday();
-      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
+      const spent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)).reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
       const delivSpent = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o) && o.mode !== 'pickup').reduce((sum, o) => sum + (Number(o.deliveryFeeUSD) || 0), 0);
       const lastAt = c => String((Array.isArray(c.orders) && c.orders[0]?.createdAt) || '');
       const sorters = { recientes: (a, b) => lastAt(b).localeCompare(lastAt(a)), pedidos: (a, b) => (b.orders?.length || 0) - (a.orders?.length || 0), gasto: (a, b) => spent(b) - spent(a), nombre: (a, b) => String(a.name).localeCompare(String(b.name), 'es') };
@@ -1258,15 +1504,16 @@
           </td>
         </tr>`;
       }).join('');
+      const activeCustDate = customerExportFilter === 'yesterday' ? y : (customerExportFilter === 'custom_date' && customerCustomDate ? customerCustomDate : t);
       const exportHubCard = `<section class="card card--export-hub">
         <div class="section-head">
           <div>
             <h2>📂 Base de datos de clientes y teléfonos (Agregar, Editar y Exportar)</h2>
-            <p class="card__intro">Registra clientes y pedidos que entraron por <strong>WhatsApp, llamada telefónica o en persona en mostrador</strong> (con fecha de <strong>hoy, de ayer o cualquier día</strong>), edítalos si te equivocaste o si faltó colocarles el <strong>servicio de delivery externo</strong>, y expórtalos en <strong>Excel (.xls)</strong> o <strong>PDF</strong>.</p>
+            <p class="card__intro">Registra clientes y pedidos que entraron por <strong>WhatsApp, llamada telefónica o en persona en mostrador</strong> (con fecha de <strong>hoy, de ayer o cualquier día como el jueves pasado</strong>), edítalos si faltó colocarles el <strong>delivery externo</strong> y expórtalos en <strong>Excel (.xls)</strong> o <strong>PDF</strong>.</p>
           </div>
           <div class="head-actions">
-            <button type="button" class="btn btn--red" data-act="openNewOrderModal" data-default-date="${t}">➕ Registrar cliente / pedido HOY</button>
-            <button type="button" class="btn btn--small" data-act="openNewOrderModal" data-default-date="${y}">📆 Registrar de AYER (${esc(weekdayLabel(y))})</button>
+            <button type="button" class="btn btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(activeCustDate)}">💬 + Hacer orden WhatsApp (${esc(formatYmdWithDay(activeCustDate))})</button>
+            <button type="button" class="btn btn--small" data-act="activateCustomerDatePicker">📌 Elegir otro día (ej. Jueves)</button>
             <button type="button" class="btn btn--small" data-act="openNewCustomerModal">👤 Solo agregar contacto</button>
           </div>
         </div>
@@ -1274,25 +1521,25 @@
           <button type="button" class="fchip${customerExportFilter === 'all' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="all">Todos (${allDb.length})</button>
           <button type="button" class="fchip${customerExportFilter === 'yesterday' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="yesterday">📆 Pidieron Ayer (${countYesterday})</button>
           <button type="button" class="fchip${customerExportFilter === 'today' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="today">📅 Pidieron Hoy (${countToday})</button>
-          <button type="button" class="fchip${customerExportFilter === 'custom_date' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="custom_date">📌 Elegir Fecha</button>
+          <button type="button" class="fchip${customerExportFilter === 'custom_date' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="custom_date">📌 Elegir Fecha / Día anterior</button>
           <button type="button" class="fchip${customerExportFilter === 'whatsapp' ? ' is-on' : ''}" data-act="setCustomerExportFilter" data-filter="whatsapp">Autorizaron WhatsApp</button>
         </div>
+        ${customerExportFilter === 'custom_date' ? renderDatePickerAndWhatsAppBox({ context: 'customers', selectedDate: customerCustomDate || y }) : ''}
         <div class="metric-grid metric-grid--4">
           <div class="metric"><strong>${exportList.length}</strong><span>Clientes en este filtro</span></div>
           <div class="metric"><strong>${totalOrdersCount}</strong><span>Pedidos acumulados</span></div>
-          <div class="metric metric--ready"><strong>${moneyText(totalCochiNetSum)}</strong><span>💰 Venta Neta Cochi</span></div>
+          <div class="metric metric--ready"><strong>${moneyText(totalCochiNetSum)}</strong><span>💰 Venta Neta Cochi (Sin Dulce)</span></div>
           <div class="metric"><strong>${moneyText(totalDelivSum)}</strong><span>🛵 Delivery Externo (Aparte)</span></div>
         </div>
         <div class="export-controls">
           <div class="row2" style="align-items:end">
             <div style="display:grid;gap:10px">
-              ${customerExportFilter === 'custom_date' ? `<label class="field">Elegir fecha de los pedidos a filtrar y exportar<input type="date" id="customerCustomDateInput" value="${esc(customerCustomDate || y)}"></label>` : ''}
               <label class="field">¿Qué registros deseas ver y exportar?
                 <select id="customerExportFilter">
                   <option value="all" ${customerExportFilter === 'all' ? 'selected' : ''}>Todos los clientes y teléfonos que han pedido (${allDb.length})</option>
                   <option value="yesterday" ${customerExportFilter === 'yesterday' ? 'selected' : ''}>📆 Clientes que pidieron AYER (${y}) (${countYesterday})</option>
                   <option value="today" ${customerExportFilter === 'today' ? 'selected' : ''}>📅 Clientes que pidieron HOY (${t}) (${countToday})</option>
-                  <option value="custom_date" ${customerExportFilter === 'custom_date' ? 'selected' : ''}>📌 Clientes que pidieron en fecha específica (${customerCustomDate || y})</option>
+                  <option value="custom_date" ${customerExportFilter === 'custom_date' ? 'selected' : ''}>📌 Clientes que pidieron en fecha específica (${formatYmdWithDay(customerCustomDate || y)})</option>
                   <option value="whatsapp" ${customerExportFilter === 'whatsapp' ? 'selected' : ''}>Solo clientes que autorizaron promociones por WhatsApp (${allDb.filter(c => c.marketingConsent && c.marketingChannel !== 'email').length})</option>
                   <option value="frequent" ${customerExportFilter === 'frequent' ? 'selected' : ''}>Solo clientes frecuentes con 2 o más pedidos (${allDb.filter(c => (c.orders || []).length >= 2).length})</option>
                   <option value="search" ${customerExportFilter === 'search' ? 'selected' : ''}>Solo los filtrados en el buscador (${rows.length})</option>
@@ -1307,7 +1554,7 @@
             </div>
           </div>
         </div>
-        ${exportList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>#</th><th>Cliente / Canal</th><th>Teléfono (+58)</th><th>Sector</th><th>Pedidos</th><th>Neto Cochi / Delivery Ext.</th><th>Último pedido</th><th style="text-align:right">Editar</th></tr></thead><tbody>${tablePreviewRows}</tbody></table>${exportList.length > 15 ? `<p class="muted" style="margin:8px 0 0">Mostrando vista previa de los primeros 15 de ${exportList.length} registros. El archivo Excel / PDF incluye los ${exportList.length} completos.</p>` : ''}</div>` : `<p class="muted">No hay clientes registrados en este filtro. Pulsa <strong>➕ Agregar cliente y pedido</strong> arriba para anotar clientes que pidieron ayer o hoy por WhatsApp, llamada o mostrador.</p>`}
+        ${exportList.length ? `<div class="db-table-wrap"><table class="db-table"><thead><tr><th>#</th><th>Cliente / Canal</th><th>Teléfono (+58)</th><th>Sector</th><th>Pedidos</th><th>Neto Cochi / Delivery Ext.</th><th>Último pedido</th><th style="text-align:right">Editar</th></tr></thead><tbody>${tablePreviewRows}</tbody></table>${exportList.length > 15 ? `<p class="muted" style="margin:8px 0 0">Mostrando vista previa de los primeros 15 de ${exportList.length} registros. El archivo Excel / PDF incluye los ${exportList.length} completos.</p>` : ''}</div>` : `<p class="muted">No hay clientes registrados en esta fecha (<strong>${esc(formatYmdWithDay(activeCustDate))}</strong>).</p><div class="row" style="margin-top:8px"><button type="button" class="btn btn--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" data-default-date="${esc(activeCustDate)}">💬 + Hacer orden de WhatsApp (${esc(formatYmdWithDay(activeCustDate))})</button><button type="button" class="btn btn--small" data-act="openNewOrderModal" data-preset-source="mostrador" data-default-date="${esc(activeCustDate)}">🏪 + Mostrador / Llamada (${esc(formatYmdWithDay(activeCustDate))})</button></div>`}
       </section>`;
       const cards = rows.map(c => {
         const customerOrders = Array.isArray(c.orders) ? c.orders : [];
@@ -1318,7 +1565,7 @@
           <p class="preview">${c.address ? `Dirección: ${esc(c.address)} · ${esc(c.sector || '')}` : 'Sin dirección registrada'}${c.reference ? ` · Ref.: ${esc(c.reference)}` : ''}</p>
           <p class="preview">${customerOrders.length} pedido(s) · <strong>Neto Cochi: ${moneyText(spent(c))}</strong>${delivSpent(c) > 0 ? ` · 🛵 Delivery externo: ${moneyText(delivSpent(c))}` : ''} · ${last ? `Último: ${fullDayDateTime(last.createdAt)}` : 'Sin pedidos'}</p>
           <p class="preview">${canCampaign ? `Autorizó promociones por WhatsApp${c.marketingConsentAt ? ` · ${fullDayDateTime(c.marketingConsentAt)}` : ''}` : c.marketingConsent ? 'Autorizó promociones por correo' : 'No autorizó promociones por WhatsApp'}</p>
-          ${customerOrders.slice(0, 5).map(o => `<div class="preview" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><strong>${esc(o.id || 'Pedido')}</strong> · ${dayBadgeHtml(o.createdAt)} 🕒 ${esc(timeShort(o.createdAt))} · <b>${esc(orderModalityLabel(o))}</b> · Neto Cochi: ${moneyText(o.total ?? o.productsTotal)}${o.mode !== 'pickup' ? ` + 🛵 Delivery ext.: ${hasTotal(o) || o.deliveryFeeUSD !== null ? moneyText(o.deliveryFeeUSD) : 'Por conf.'}` : ''}<br>${(o.items || []).map(it => `${esc(it.quantity)}× ${esc(it.name)}`).join(' · ')}</div><button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${esc(o.id)}">✏️ Editar pedido / delivery</button></div>`).join('')}
+          ${customerOrders.slice(0, 5).map(o => { const spOrd = splitOrderByBrand(o); return `<div class="preview" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><strong>${esc(o.id || 'Pedido')}</strong> · ${dayBadgeHtml(o.createdAt)} 🕒 ${esc(timeShort(o.createdAt))} · <b>${esc(orderModalityLabel(o))}</b> · Neto Cochi: ${moneyText(spOrd.cochiNet)}${spOrd.hasDulce ? ` (🍫 +${moneyText(spOrd.dulceTotal)} Dulce aparte)` : ''}${o.mode !== 'pickup' ? ` + 🛵 Delivery ext.: ${hasTotal(o) || o.deliveryFeeUSD !== null ? moneyText(o.deliveryFeeUSD) : 'Por conf.'}` : ''}<br>${(o.items || []).map(it => `${esc(it.quantity)}× ${esc(it.name)}${isDulceItem(it) ? ' [🍫 Dulce]' : ''}`).join(' · ')}</div><button type="button" class="btn btn--small" data-act="editOrderModal" data-order-id="${esc(o.id)}">✏️ Editar pedido / delivery</button></div>`; }).join('')}
         </div><div class="item__bar"><button type="button" class="btn btn--small" data-act="editCustomerModal" data-customer-id="${esc(c.id)}" data-customer-phone="${esc(c.phone)}">✏️ Editar datos del cliente</button><button type="button" class="btn btn--small" data-act="newOrderForCustomer" data-customer-phone="${esc(c.phone)}">➕ Agregarle un pedido (Hoy / Ayer)</button><a class="btn btn--small" href="${waUrl(wa)}" target="_blank" rel="noopener">Abrir WhatsApp</a>${c.marketingConsent && !String(c.id).startsWith('ord-') ? `<button type="button" class="btn btn--danger" data-act="revokeConsent" data-customer-id="${esc(c.id)}">Retirar autorización</button>` : ''}</div></article>`;
       }).join('');
       const ready = campaignLinksReady ? chosen : [];
@@ -1351,26 +1598,29 @@
   }
   function renderOrderInvoicePanel(order) {
     const rawStage = stageOf(order), stage = rawStage === 'delivered' ? 'ready' : rawStage, isPickup = order.mode === 'pickup', id = esc(order.id), confirmed = isConfirmed(order);
+    const sp = splitOrderByBrand(order);
     const raw = feeValue(order), draftFee = isPickup ? 0 : (hasTotal(order) ? Number(order.deliveryFeeUSD || 0) : (parseFee(raw) ?? 0));
     const total = hasTotal(order) ? Number(order.finalTotalUSD) : round2(orderBase(order) + draftFee);
     const rate = orderRate(order), bsTotal = rate > 0 ? `Bs. ${fmtBs(total * rate)}` : '';
     const phone = waPhone(order.phone), wa = WA_FOR_STAGE[stage];
     const waLabel = stage === 'ready' && isPickup ? '📲 Avisar: ¡Tu orden está lista para retirar!' : wa?.[1];
     const items = (order.items || []).map(item => {
+      const dulceBadge = isDulceItem(item) ? ' <span class="pmeta pmeta--dulce">🍫 Cochi Dulce</span>' : '';
       const opts = [...(item.options || []).map(o => `${esc(o.groupName)}: ${esc(o.choiceLabel)}${Number(o.quantity) > 1 ? ` ×${esc(o.quantity)}` : ''}`), item.note ? `Nota: ${esc(item.note)}` : ''].filter(Boolean).join(' · ');
-      const lineTotal = item.lineTotal ?? Number(item.unitPrice || 0) * Number(item.quantity || 1);
-      return `<div class="inv-line">${productThumbForItem(item.name)}<div class="inv-line__copy"><strong>${esc(item.name)}</strong><span>${esc(item.quantity)}x</span>${opts ? `<small>${opts}</small>` : ''}</div><b class="inv-line__price">${moneyText(lineTotal)}</b></div>`;
+      const lineTotal = itemLineAmount(item);
+      return `<div class="inv-line">${productThumbForItem(item.name)}<div class="inv-line__copy"><strong>${esc(item.name)}${dulceBadge}</strong><span>${esc(item.quantity)}x</span>${opts ? `<small>${opts}</small>` : ''}</div><b class="inv-line__price">${moneyText(lineTotal)}</b></div>`;
     }).join('');
     const stages = [
       ['preparing', 'En preparación', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4 2 7 6 7 11a7 7 0 0 1-14 0c0-3 1.5-5.5 3.5-7.5 0 2.5 1.5 4 3.5 4 0-3-.5-5.5 0-7.5Z"/></svg>'],
       ['ready', '¡Orden Lista!', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>']
     ];
     return `<aside class="pos-invoice card" aria-label="Resumen de comanda seleccionada">
-      <div class="pos-invoice__head"><div><small class="muted">COMANDA SELECCIONADA · ${esc(sourceLabel(order.source))}</small><h3>${id} · ${esc(order.name)}</h3><div style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">${dayBadgeHtml(order.createdAt)}<small class="muted">🕒 ${esc(timeShort(order.createdAt))}</small></div>${order.isReservation && order.reservationDay ? `<span class="chip chip--prep">📅 Reserva: ${esc(order.reservationDay)}${order.reservationTime ? ` · ${esc(order.reservationTime)}` : ''}</span>` : ''}</div><span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div>
+      <div class="pos-invoice__head"><div><small class="muted">COMANDA SELECCIONADA · ${esc(sourceLabel(order.source))}</small><h3>${id} · ${esc(order.name)}</h3><div style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">${dayBadgeHtml(order.createdAt)}<small class="muted">🕒 ${esc(timeShort(order.createdAt))}</small>${sp.hasDulce ? '<span class="pmeta pmeta--dulce">🍫 Incluye Cochi Dulce</span>' : ''}</div>${order.isReservation && order.reservationDay ? `<span class="chip chip--prep">📅 Reserva: ${esc(order.reservationDay)}${order.reservationTime ? ` · ${esc(order.reservationTime)}` : ''}</span>` : ''}</div><span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div>
       <div class="pos-invoice__items">${items || '<p class="muted">Sin productos registrados.</p>'}</div>
       <div class="pos-invoice__summary">
         <h4>Resumen de cobro</h4>
-        <div class="pos-invoice__row"><span>💰 Ingreso Neto Cochi (Comida)</span><strong>${moneyText(order.total ?? orderBase(order))}</strong></div>
+        <div class="pos-invoice__row"><span>💰 Ingreso Neto Cochi (Comida)</span><strong>${moneyText(sp.cochiNet)}</strong></div>
+        ${sp.hasDulce ? `<div class="pos-invoice__row"><span>🍫 Cochi Dulce (Empresa aparte · $0 Cochi)</span><strong>${moneyText(sp.dulceTotal)}</strong></div>` : ''}
         ${Number(order.discount) > 0 ? `<div class="pos-invoice__row"><span>Descuento (${esc(order.couponCode || 'Cupón')})</span><strong>-${moneyText(order.discount)}</strong></div>` : ''}
         <div class="pos-invoice__row"><span>${isPickup ? 'Retiro en tienda (Sin delivery)' : '🛵 Servicio Delivery Externo'}</span><strong>${isPickup ? '$0.00' : moneyText(draftFee)}</strong></div>
         <hr class="pos-invoice__divider">
@@ -1381,7 +1631,7 @@
         ${stages.map(([st, lbl, ico]) => `<button type="button" class="pos-stage-btn${stage === st ? ' is-on' : ''}${st === 'ready' ? ' pos-stage-btn--ready' : ''}" data-act="${st === 'ready' ? 'markOrderReady' : 'quickSetOrderStage'}" data-order-id="${id}" data-status="${st}">${ico}<span>${lbl}</span></button>`).join('')}
       </div>
       <div class="pos-invoice__actions">
-        ${stage !== 'ready' && stage !== 'delivered' ? `<button type="button" class="btn btn--ready btn--wide" data-act="markOrderReady" data-order-id="${id}">✓ ¡Marcar Orden Lista!</button>` : ''}
+        ${stage !== 'ready' ? `<button type="button" class="btn btn--ready btn--wide" data-act="markOrderReady" data-order-id="${id}">✓ ¡Marcar Orden Lista!</button>` : ''}
         <button type="button" class="btn btn--small btn--wide" data-act="editOrderModal" data-order-id="${id}">✏️ Editar pedido / agregar delivery</button>
         ${wa && phone.length >= 10 ? `<a class="btn btn--wa btn--wide" href="${waUrl(phone, orderMessage(order, wa[0]))}" target="_blank" rel="noopener">${waLabel}</a>` : ''}
         <button type="button" class="btn btn--small btn--wide" data-act="previewOrder" data-order-id="${id}">${confirmed ? '🖨️ Vista previa e imprimir (58mm)' : 'Vista previa de la comanda'}</button>
@@ -1389,9 +1639,13 @@
     </aside>`;
   }
   function orderCard(order) {
-    const stage = stageOf(order), isPickup = order.mode === 'pickup', id = esc(order.id), confirmed = isConfirmed(order);
+    const rawStage = stageOf(order), stage = rawStage === 'delivered' ? 'ready' : rawStage, isPickup = order.mode === 'pickup', id = esc(order.id), confirmed = isConfirmed(order);
+    const sp = splitOrderByBrand(order);
     const isSelected = String(selectedOrderId) === String(order.id);
-    const items = (order.items || []).map(item => `<div class="order-line"><strong>${esc(item.quantity)} × ${esc(item.name)}</strong><span>${moneyText(item.lineTotal ?? Number(item.unitPrice || 0) * Number(item.quantity || 1))}</span>${(item.options || []).length ? `<small>${item.options.map(o => `${esc(o.groupName)}: ${esc(o.choiceLabel)}${Number(o.quantity) > 1 ? ` ×${esc(o.quantity)}` : ''}`).join(' · ')}</small>` : ''}${item.note ? `<small>Nota: ${esc(item.note)}</small>` : ''}</div>`).join('');
+    const items = (order.items || []).map(item => {
+      const dulceBadge = isDulceItem(item) ? ' <span class="pmeta pmeta--dulce">🍫 Cochi Dulce (Aparte)</span>' : '';
+      return `<div class="order-line"><strong>${esc(item.quantity)} × ${esc(item.name)}${dulceBadge}</strong><span>${moneyText(itemLineAmount(item))}</span>${(item.options || []).length ? `<small>${item.options.map(o => `${esc(o.groupName)}: ${esc(o.choiceLabel)}${Number(o.quantity) > 1 ? ` ×${esc(o.quantity)}` : ''}`).join(' · ')}</small>` : ''}${item.note ? `<small>Nota: ${esc(item.note)}</small>` : ''}</div>`;
+    }).join('');
     const previewBtn = `<button type="button" class="btn btn--small" data-act="previewOrder" data-order-id="${id}">Vista previa de la comanda</button>`;
     const quickConfirmBtn = `<button type="button" class="btn btn--small" data-act="quickConfirmOrder" data-order-id="${id}">Confirmar pedido</button>`;
     const readyNowBtn = `<button type="button" class="btn btn--ready" data-act="markOrderReady" data-order-id="${id}">✓ ¡Orden lista!</button>`;
@@ -1426,12 +1680,13 @@
     const waitMinutes = order.createdAt ? Math.round((Date.now() - new Date(order.createdAt).getTime()) / 60000) : 0;
     const urgentChip = stage === 'pending' && waitMinutes >= 10 ? `<span class="chip chip--urgent">⏱ ${esc(timeAgo(order.createdAt))}</span>` : '';
     const rsvChip = order.isReservation && order.reservationDay ? `<span class="chip chip--prep">📅 Reserva: ${esc(order.reservationDay)}${order.reservationTime ? ` · ${esc(order.reservationTime)}` : ''}</span>` : '';
+    const dulceChip = sp.hasDulce ? `<span class="pmeta pmeta--dulce">🍫 ${sp.hasCochi ? 'Incluye Cochi Dulce' : 'Solo Cochi Dulce (No se exporta en Cochi)'}</span>` : '';
     const srcChip = `<span class="pmeta">${esc(sourceLabel(order.source))}</span>`;
-    return `<article class="item order-card order-card--${stage}${isSelected ? ' is-selected' : ''}"><div class="order-head"><div><h3>${esc(order.id || 'Comanda')} ${srcChip}</h3><p class="muted">${dayBadgeHtml(order.createdAt)} · 🕒 <strong>${esc(timeShort(order.createdAt))}</strong> (${esc(timeAgo(order.createdAt))}) · ${isPickup ? 'Para llevar / Retiro' : '🛵 Delivery externo'}</p></div><div class="order-head__chips">${rsvChip}${urgentChip}<span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div></div>
+    return `<article class="item order-card order-card--${stage}${isSelected ? ' is-selected' : ''}"><div class="order-head"><div><h3>${esc(order.id || 'Comanda')} ${srcChip} ${dulceChip}</h3><p class="muted">${dayBadgeHtml(order.createdAt)} · 🕒 <strong>${esc(timeShort(order.createdAt))}</strong> (${esc(timeAgo(order.createdAt))}) · ${isPickup ? 'Para llevar / Retiro' : '🛵 Delivery externo'}</p></div><div class="order-head__chips">${rsvChip}${urgentChip}<span class="chip chip--${STAGE_CHIP[stage]}">${esc(stageLabel(order))}</span></div></div>
       ${confirmed ? orderProgress(order, stage) : ''}
       <div class="order-customer"><strong>${esc(order.name)}</strong> · ${telLink}${order.address ? `<br>${esc(order.address)} · ${esc(order.sector || '')}${mapLink}` : ''}${order.reference ? `<br>Referencia: ${esc(order.reference)}` : ''}</div>
       <div class="order-items">${items || '<p class="muted">No hay detalle de productos.</p>'}</div>
-      <div class="order-totals"><span>💰 Ingreso Neto Cochi (Productos)</span><strong>${moneyText(order.total ?? order.productsTotal)}</strong>${Number(order.discount) > 0 ? `<span>Cupón ${esc(order.couponCode || '')}</span><strong>-${moneyText(order.discount)}</strong>` : ''}${hasTotal(order) || !isPickup ? `<span>🛵 Servicio Delivery Externo (Aparte)</span><strong>${isPickup ? '$0.00' : (hasTotal(order) ? moneyText(order.deliveryFeeUSD || 0) : 'Por confirmar')}</strong>` : ''}${hasTotal(order) ? `<span>🧾 Total cobrado al cliente</span><strong>${moneyText(order.finalTotalUSD)}</strong>` : ''}</div>
+      <div class="order-totals"><span>💰 Ingreso Neto Cochi (Productos Cochi)</span><strong>${moneyText(sp.cochiNet)}</strong>${sp.hasDulce ? `<span>🍫 Cochi Dulce (Empresa aparte · $0 Cochi)</span><strong>${moneyText(sp.dulceTotal)}</strong>` : ''}${Number(order.discount) > 0 ? `<span>Cupón ${esc(order.couponCode || '')}</span><strong>-${moneyText(order.discount)}</strong>` : ''}${hasTotal(order) || !isPickup ? `<span>🛵 Servicio Delivery Externo (Aparte)</span><strong>${isPickup ? '$0.00' : (hasTotal(order) ? moneyText(order.deliveryFeeUSD || 0) : 'Por confirmar')}</strong>` : ''}${hasTotal(order) ? `<span>🧾 Total cobrado al cliente</span><strong>${moneyText(order.finalTotalUSD)}</strong>` : ''}</div>
       ${order.notes ? `<p class="preview"><strong>Notas:</strong> ${esc(order.notes)}</p>` : ''}${stage === 'cancelled' && order.cancelReason ? `<p class="preview"><strong>Motivo de cancelación:</strong> ${esc(order.cancelReason)}</p>` : ''}
       ${feeBox}<div class="item__bar">${directReadyBtn}${nextBtn}${editBtn}${waBtn}${printBtn}${copyBtn}${selectBtn}${reopenBtn}${cancelBtn}</div></article>`;
   }
@@ -1470,7 +1725,7 @@
         api('orders').then(r => { orders = mergeOrdersWithLocal(r.orders || []); }).catch(() => { orders = mergeOrdersWithLocal(orders); })
       ]).then(() => render());
     }
-    if (['inicio', 'comandas', 'estadisticas'].includes(tab)) {
+    if (['inicio', 'comandas', 'dulce', 'estadisticas'].includes(tab)) {
       api('orders').then(r => { orders = mergeOrdersWithLocal(r.orders || []); if (!knownOrderIds) knownOrderIds = new Set(orders.map(o => String(o.id))); updateTitle(); if (!userIsBusy()) render(); }).catch(() => { orders = mergeOrdersWithLocal(orders); if (!userIsBusy()) render(); });
       startPolling();
     }
@@ -1502,6 +1757,7 @@
     const dd = data?.settings?.dailyDiscount;
     const dealPct = Number(p.discount_pct) > 0 ? Number(p.discount_pct) : (dd?.enabled !== false && Array.isArray(dd?.slugs) && dd.slugs.includes(p.slug) ? Number(dd?.percent || 15) : 0);
     const metaBadges = [
+      isDulceProduct(p) ? '<span class="pmeta pmeta--dulce">🍫 Cochi Dulce</span>' : '',
       dealPct > 0 ? `<span class="pmeta pmeta--star">🔥 Hoy -${dealPct}%</span>` : '',
       p.featured ? '<span class="pmeta pmeta--star">★ Destacado</span>' : '',
       `<span class="pmeta">👥 ${esc(p.serves || '1 persona')}</span>`,
@@ -1536,7 +1792,7 @@
         ${field('Etiqueta (opcional)', `products.${i}.tag`, p.tag || '', 'maxlength="16" list="tagList" placeholder="Nuevo, Más pedido, Picante..."', 'Aparece sobre la foto del producto en el menú.')}<datalist id="servesList"><option value="1 persona"><option value="1–2 personas"><option value="2 personas"><option value="2–3 personas"><option value="3–4 personas"><option value="4–5 personas"></datalist><datalist id="tagList"><option value="Nuevo"><option value="Más pedido"><option value="Picante"><option value="Oferta"><option value="Solo domingos"></datalist>
         <label class="field">Descripción<textarea data-b="products.${i}.description" maxlength="420" rows="3">${esc(p.description)}</textarea></label>
         <div class="imgbox">${thumb(p.image)}<div class="imgbox__btns"><button type="button" class="btn btn--small" data-act="imgProduct" data-i="${i}">${p.image ? 'Cambiar foto' : 'Subir foto'}</button>${p.image ? `<button type="button" class="btn btn--danger" data-act="rmImg" data-i="${i}">Quitar foto</button>` : ''}</div></div>
-        <div class="prow__bar">${sw(`products.${i}.featured`, p.featured, 'Destacado en favoritos')}${sw(`products.${i}.is_coming_soon`, p.is_coming_soon, 'Próximamente')}</div>
+        <div class="prow__bar">${sw(`products.${i}.featured`, p.featured, 'Destacado en favoritos')}${sw(`products.${i}.is_coming_soon`, p.is_coming_soon, 'Próximamente')}<label class="sw"><input type="checkbox" data-act-change="prodBrand" data-i="${i}" ${isDulceProduct(p) ? 'checked' : ''}><span></span>🍫 Es de Cochi Dulce (empresa aparte)</label></div>
         <div class="field">Días en que se vende (sin marcar = todos los días)<div class="checks">${['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'].map((d, day) => `<label class="chk"><input type="checkbox" data-act-change="prodDay" data-i="${i}" value="${day}" ${(p.availability_days || []).includes(day) ? 'checked' : ''}>${d}</label>`).join('')}</div></div>
         ${optionsEditor(p, i)}
         <div class="item__bar"><button type="button" class="btn btn--small" data-act="dupProduct" data-i="${i}">Duplicar producto</button><button type="button" class="btn btn--danger" data-act="delProduct" data-i="${i}">Eliminar producto</button></div></div>` : ''}</article>`;
@@ -1554,7 +1810,7 @@
       loginIso.src = activeAdminPreset === 'navidad' ? '/assets/brand/cochi-isotipo-navidad-verde.png' : '/assets/brand/cochi-isotipo-red.png';
     }
     const pendingCount = orders.filter(isPending).length;
-    const readyCount = orders.filter(o => stageOf(o) === 'ready').length;
+    const readyCount = orders.filter(o => stageOf(o) === 'ready' && isToday(o.createdAt)).length;
     const outCount = data?.products ? data.products.filter(p => p.is_visible !== false && !p.is_coming_soon && p.available === false).length : 0;
     const topMeta = $('#topMeta');
     if (topMeta && data?.settings) {
@@ -1566,7 +1822,7 @@
           ? '/assets/brand/cochi-isotipo-black-friday.png'
           : '/assets/brand/cochi-isotipo-red.png';
       const profileSub = activeAdminPreset === 'navidad' ? '🎄 Modo Navidad' : activeAdminPreset === 'black-friday' ? '🔥 Black Friday' : 'Turno activo';
-      topMeta.innerHTML = `<button type="button" class="top-pill top-pill--${st.kind}" data-act="goTab" data-goto="inicio"><i aria-hidden="true"></i><span>${st.kind === 'open' ? 'Abierto' : st.kind === 'paused' ? 'En pausa' : 'Cerrado'}</span></button><button type="button" class="top-pill${rateToday ? '' : ' top-pill--warn'}" data-act="goTab" data-goto="tasa"><span>$1 = Bs. ${money(data.settings.usdToVes)}</span></button>${readyCount ? `<button type="button" class="top-pill top-pill--open" data-act="goReadyOrders"><span>✓ ${readyCount} lista(s)</span></button>` : ''}<button type="button" class="top-profile" data-act="goTab" data-goto="temas" title="Cambiar temática de Cochi"><img src="${profileIso}" alt="" width="28" height="30"><div><strong>Equipo Cochi</strong><small>${profileSub}</small></div></button>`;
+      topMeta.innerHTML = `<button type="button" class="top-pill top-pill--${st.kind}" data-act="goTab" data-goto="inicio"><i aria-hidden="true"></i><span>${st.kind === 'open' ? 'Abierto' : st.kind === 'paused' ? 'En pausa' : 'Cerrado'}</span></button><button type="button" class="top-pill${rateToday ? '' : ' top-pill--warn'}" data-act="goTab" data-goto="tasa"><span>$1 = Bs. ${money(data.settings.usdToVes)}</span></button><button type="button" class="top-pill top-pill--wa" data-act="openNewOrderModal" data-preset-source="whatsapp" title="Registrar orden de WhatsApp de hoy o de otro día (ej. jueves)"><span>💬 + Orden WhatsApp / Fecha</span></button>${readyCount ? `<button type="button" class="top-pill top-pill--open" data-act="goReadyOrders"><span>✓ ${readyCount} lista(s) hoy</span></button>` : ''}<button type="button" class="top-profile" data-act="goTab" data-goto="temas" title="Cambiar temática de Cochi"><img src="${profileIso}" alt="" width="28" height="30"><div><strong>Equipo Cochi</strong><small>${profileSub}</small></div></button>`;
     }
     $('#tabs').innerHTML = TABS.map(([id, label]) => {
       const badge = id === 'comandas' && pendingCount ? `<b class="tab__badge">${pendingCount}</b>` : id === 'productos' && outCount ? `<b class="tab__badge tab__badge--warn">${outCount}</b>` : '';
@@ -1665,7 +1921,7 @@
     if (!preview && !repOpen) document.body.classList.remove('modal-open');
   }
 
-  function openOrderEditor({ order = null, presetDate = '', presetSource = '', presetCustomer = null } = {}) {
+  function openOrderEditor({ order = null, presetDate = '', presetSource = '', presetBrand = '', presetCustomer = null } = {}) {
     const isEdit = Boolean(order && order.id);
     const createdDate = isEdit && order.createdAt ? caracasDayString(order.createdAt) : (presetDate || defaultEditorDate());
     let createdTime = '19:30';
@@ -1678,10 +1934,14 @@
       const nowParts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Caracas', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
       if (nowParts.hour && nowParts.minute) createdTime = `${nowParts.hour}:${nowParts.minute}`;
     }
-    const firstDish = (data?.products || []).find(p => p.is_visible !== false && !p.is_coming_soon) || data?.products?.[0];
+    const wantDulce = presetBrand === 'dulce' || (!isEdit && !presetBrand && tab === 'dulce');
+    const firstDish = wantDulce
+      ? ((data?.products || []).find(p => isDulceProduct(p) && p.is_visible !== false && !p.is_coming_soon) || (data?.products || []).find(p => isDulceProduct(p)) || data?.products?.[0])
+      : ((data?.products || []).find(p => !isDulceProduct(p) && p.is_visible !== false && !p.is_coming_soon) || (data?.products || []).find(p => p.is_visible !== false && !p.is_coming_soon) || data?.products?.[0]);
     const items = isEdit && Array.isArray(order.items) && order.items.length
       ? order.items.map(it => ({
           slug: it.slug || 'manual',
+          brand: it.brand || (isDulceItem(it) ? 'dulce' : 'cochi'),
           name: it.name || '',
           quantity: Math.max(1, Number(it.quantity) || 1),
           unitPrice: round2(Number(it.unitPrice ?? (Number(it.lineTotal || 0) / Math.max(1, Number(it.quantity) || 1))) || 0),
@@ -1689,13 +1949,15 @@
         }))
       : [{
           slug: firstDish?.slug || 'manual',
-          name: firstDish?.name || 'Combo / Pedido Cochi',
+          brand: wantDulce || isDulceProduct(firstDish) ? 'dulce' : 'cochi',
+          name: firstDish?.name || (wantDulce ? 'Marquesa de chocolate' : 'Combo / Pedido Cochi'),
           quantity: 1,
-          unitPrice: round2(Number(firstDish?.price_usd) || 10),
+          unitPrice: round2(Number(firstDish?.price_usd) || (wantDulce ? 5 : 10)),
           optionsText: ''
         }];
 
     const chosenSource = isEdit ? (order.source || 'web') : (presetSource || presetCustomer?.source || 'whatsapp');
+    const normStage = isEdit ? (stageOf(order) === 'delivered' ? 'ready' : stageOf(order)) : 'ready';
     editorState = {
       kind: 'order',
       isEdit,
@@ -1703,7 +1965,7 @@
       source: chosenSource,
       customDate: createdDate,
       customTime: createdTime,
-      status: isEdit ? stageOf(order) : 'delivered',
+      status: normStage,
       name: isEdit ? (order.name || '') : (presetCustomer?.name || ''),
       phone: isEdit ? (order.phone || '') : (presetCustomer?.phone || ''),
       email: isEdit ? (order.email || '') : (presetCustomer?.email || ''),
@@ -1752,22 +2014,33 @@
       const n = row.querySelector('[data-ed-item="name"]');
       const p = row.querySelector('[data-ed-item="price"]');
       const o = row.querySelector('[data-ed-item="opts"]');
+      const d = row.querySelector('[data-ed-item="dulce"]');
       if (q) it.quantity = Math.max(1, Number(q.value) || 1);
       if (n) it.name = n.value;
       if (p) it.unitPrice = Math.max(0, round2(Number(p.value) || 0));
       if (o) it.optionsText = o.value;
+      if (d) it.brand = d.checked ? 'dulce' : 'cochi';
     });
   }
 
   function computeEditorOrderTotals() {
-    if (!editorState || editorState.kind !== 'order') return { productsSubtotal: 0, discount: 0, cochiNet: 0, deliveryFee: 0, finalTotal: 0, rate: 0 };
-    const productsSubtotal = round2(editorState.items.reduce((sum, it) => sum + (Math.max(1, Number(it.quantity) || 1) * Math.max(0, Number(it.unitPrice) || 0)), 0));
-    const discount = Math.min(productsSubtotal, Math.max(0, round2(Number(editorState.discount) || 0)));
-    const cochiNet = round2(Math.max(0, productsSubtotal - discount));
+    if (!editorState || editorState.kind !== 'order') return { productsSubtotal: 0, cochiGross: 0, dulceTotal: 0, discount: 0, cochiNet: 0, deliveryFee: 0, finalTotal: 0, rate: 0 };
+    let cochiGross = 0, dulceTotal = 0;
+    editorState.items.forEach(it => {
+      const amt = Math.max(1, Number(it.quantity) || 1) * Math.max(0, Number(it.unitPrice) || 0);
+      const isD = it.brand === 'dulce' || (!it.brand && isDulceItem(it));
+      if (isD) dulceTotal += amt;
+      else cochiGross += amt;
+    });
+    cochiGross = round2(cochiGross);
+    dulceTotal = round2(dulceTotal);
+    const productsSubtotal = round2(cochiGross + dulceTotal);
+    const discount = Math.min(cochiGross, Math.max(0, round2(Number(editorState.discount) || 0)));
+    const cochiNet = round2(Math.max(0, cochiGross - discount));
     const deliveryFee = editorState.mode === 'pickup' ? 0 : Math.max(0, round2(Number(editorState.deliveryFeeUSD) || 0));
-    const finalTotal = round2(cochiNet + deliveryFee);
+    const finalTotal = round2(cochiNet + dulceTotal + deliveryFee);
     const rate = Number(data?.settings?.usdToVes) || 0;
-    return { productsSubtotal, discount, cochiNet, deliveryFee, finalTotal, rate };
+    return { productsSubtotal, cochiGross, dulceTotal, discount, cochiNet, deliveryFee, finalTotal, rate };
   }
 
   function refreshOrderEditorTotals() {
@@ -1780,12 +2053,17 @@
     if (!box || !editorState) return;
     const t = computeEditorOrderTotals();
     box.innerHTML = `
-      <div class="editor-totals-grid">
+      <div class="editor-totals-grid${t.dulceTotal > 0 ? ' editor-totals-grid--4' : ''}">
         <div class="editor-total-card editor-total-card--net">
-          <span>💰 Ingreso Neto Cochi (Comida / Productos)</span>
+          <span>💰 Ingreso Neto Cochi (Comida propia)</span>
           <strong>${moneyText(t.cochiNet)}</strong>
-          <small>${t.discount > 0 ? `Subtotal $${money(t.productsSubtotal)} − Desc. $${money(t.discount)}` : '100% venta propia de Cochi'}</small>
+          <small>${t.discount > 0 ? `Subtotal Cochi $${money(t.cochiGross)} − Desc. $${money(t.discount)}` : 'Sí se exporta en Comandas Cochi'}</small>
         </div>
+        ${t.dulceTotal > 0 ? `<div class="editor-total-card editor-total-card--dulce">
+          <span>🍫 Cochi Dulce (Empresa Aparte)</span>
+          <strong>${moneyText(t.dulceTotal)}</strong>
+          <small>$0 ganancia Cochi · Va al apartado Cochi Dulce</small>
+        </div>` : ''}
         <div class="editor-total-card editor-total-card--delivery">
           <span>🛵 Servicio de Delivery Externo (Aparte)</span>
           <strong>${editorState.mode === 'pickup' ? '$0.00 (Sin delivery)' : moneyText(t.deliveryFee)}</strong>
@@ -1807,50 +2085,52 @@
 
     title.textContent = editorState.isEdit
       ? `✏️ Editar pedido / comanda ${editorState.id}`
-      : '➕ Registrar venta / cliente (WhatsApp, Llamada o Mostrador)';
+      : '➕ Registrar orden (WhatsApp, Mostrador o Llamada · Cualquier fecha)';
 
-    const menuOptions = (data?.products || []).map(p => `<option value="${esc(p.slug)}">${esc(p.name)} — $${money(p.price_usd)} (${esc(p.category)})</option>`).join('');
+    const menuOptions = (data?.products || []).map(p => `<option value="${esc(p.slug)}">${esc(p.name)}${isDulceProduct(p) ? ' [🍫 Cochi Dulce]' : ''} — $${money(p.price_usd)} (${esc(p.category)})</option>`).join('');
 
-    const itemsRows = editorState.items.map((it, idx) => `
-      <div class="editor-item-row" data-ed-item-row="${idx}">
+    const recentDayButtons = recentDaysList(7).map(d => `<button type="button" class="btn btn--s${editorState.customDate === d.ymd ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${esc(d.ymd)}">${esc(d.offset === 0 ? '📅 Hoy' : d.offset === 1 ? '📆 Ayer' : `${d.weekday} ${d.dm}`)}</button>`).join('');
+
+    const itemsRows = editorState.items.map((it, idx) => {
+      const isD = it.brand === 'dulce' || (!it.brand && isDulceItem(it));
+      return `
+      <div class="editor-item-row${isD ? ' editor-item-row--dulce' : ''}" data-ed-item-row="${idx}">
         <label class="editor-item-col editor-item-col--qty"><span>Cant.</span><input class="in" type="number" min="1" max="99" step="1" data-ed-item="qty" value="${Number(it.quantity) || 1}"></label>
         <label class="editor-item-col editor-item-col--name"><span>Plato / Producto pedido</span><input class="in" type="text" data-ed-item="name" value="${esc(it.name)}" placeholder="Ej: Arroz Megabox"></label>
         <label class="editor-item-col editor-item-col--price"><span>Precio unit. USD</span><input class="in" type="number" min="0" max="999" step="0.01" data-ed-item="price" value="${Number(it.unitPrice || 0).toFixed(2)}"></label>
         <label class="editor-item-col editor-item-col--opts"><span>Opciones / Nota</span><input class="in" type="text" data-ed-item="opts" value="${esc(it.optionsText || '')}" placeholder="Opcional: salsa, bebida..."></label>
+        <label class="chk editor-item-dulce" title="Marca si este ítem es de Cochi Dulce (no se exportará en comandas de Cochi)"><input type="checkbox" data-ed-item="dulce" ${isD ? 'checked' : ''}><span>🍫 Dulce</span></label>
         <button type="button" class="btn btn--s btn--bad editor-item-del" data-act="editorRemoveItem" data-idx="${idx}" title="Quitar plato" ${editorState.items.length <= 1 ? 'disabled' : ''}>✕</button>
-      </div>
-    `).join('');
+      </div>`;
+    }).join('');
 
     body.innerHTML = `
       <div class="editor-modal-form">
         <div class="note">
-          <strong>💡 Registro completo y corrección rápida:</strong>
+          <strong>💡 Anota órdenes de cualquier día (ej. WhatsApp del jueves pasado):</strong>
           ${editorState.isEdit
-            ? 'Puedes corregir cualquier dato de esta comanda: agregarle el <strong>delivery externo</strong> si faltó colocarlo, cambiar la fecha (por ejemplo a <strong>Ayer</strong>), ajustar los platos o editar el teléfono del cliente.'
-            : 'Registra aquí a los clientes que pidieron por <strong>WhatsApp directo</strong>, <strong>llamada</strong> o <strong>en persona en mostrador</strong> (hoy, <strong>ayer</strong> o cualquier día). El pedido se sumará al Reporte de Ventas y el cliente quedará guardado automáticamente en la Base de Datos de Clientes para exportar a Excel o PDF.'}
+            ? 'Puedes corregir cualquier dato de esta comanda: agregarle el <strong>delivery externo</strong> si faltó colocarlo, cambiar la fecha al día real en que se hizo o marcar si un producto pertenece a <strong>🍫 Cochi Dulce</strong>.'
+            : 'Elige abajo el día exacto en que pidieron (por ejemplo <strong>Jueves</strong> aunque hoy sea sábado) y el canal (<strong>WhatsApp directo</strong>, llamada o mostrador). Los postres marcados como <strong>🍫 Dulce</strong> se ven en la comanda y en el apartado <strong>Cochi Dulce</strong>, pero se excluyen al exportar comandas de Cochi.'}
         </div>
 
         <div class="editor-source-pills" role="group" aria-label="Elegir canal rápido">
-          ${[['mostrador', '🏪 En persona / Mostrador'], ['llamada', '📞 Llamada telefónica'], ['whatsapp', '💬 WhatsApp directo'], ['web', '🌐 Menú Web']].map(([id, lbl]) => `<button type="button" class="btn btn--s${editorState.source === id ? ' btn--red' : ''}" data-act="editorSetSource" data-source="${id}">${lbl}</button>`).join('')}
+          ${[['whatsapp', '💬 WhatsApp directo'], ['mostrador', '🏪 En persona / Mostrador'], ['llamada', '📞 Llamada telefónica'], ['web', '🌐 Menú Web']].map(([id, lbl]) => `<button type="button" class="btn btn--s${editorState.source === id ? ' btn--red' : ''}" data-act="editorSetSource" data-source="${id}">${lbl}</button>`).join('')}
         </div>
 
         <div class="g3">
           <div class="f">
             <label for="edOrdSource">Canal por donde pidió</label>
             <select id="edOrdSource" class="in">
+              <option value="whatsapp"${editorState.source === 'whatsapp' ? ' selected' : ''}>💬 WhatsApp directo</option>
               <option value="mostrador"${editorState.source === 'mostrador' ? ' selected' : ''}>🏪 En persona / Mostrador</option>
               <option value="llamada"${editorState.source === 'llamada' ? ' selected' : ''}>📞 Llamada telefónica</option>
-              <option value="whatsapp"${editorState.source === 'whatsapp' ? ' selected' : ''}>💬 WhatsApp directo</option>
               <option value="web"${editorState.source === 'web' ? ' selected' : ''}>🌐 Menú Web</option>
             </select>
           </div>
           <div class="f">
-            <label for="edOrdDate">Fecha del pedido (Hoy, Ayer u otra)</label>
-            <div class="row">
-              <input id="edOrdDate" class="in" type="date" value="${esc(editorState.customDate)}">
-              <button type="button" class="btn btn--s${editorState.customDate === today() ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${today()}">📅 Hoy</button>
-              <button type="button" class="btn btn--s${editorState.customDate === yesterday() ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${yesterday()}">📆 Ayer</button>
-            </div>
+            <label for="edOrdDate">Fecha del pedido (Hoy, Ayer, Jueves u otra)</label>
+            <input id="edOrdDate" class="in" type="date" value="${esc(editorState.customDate)}">
+            <div class="row" style="margin-top:6px;gap:4px">${recentDayButtons}</div>
             <div class="hint" id="edOrdDatePreview">📅 Día registrado: ${dayBadgeHtml(editorState.customDate)}</div>
           </div>
           <div class="f">
@@ -1858,8 +2138,7 @@
             <div class="row">
               <input id="edOrdTime" class="in" type="time" value="${esc(editorState.customTime)}" style="max-width:125px">
               <select id="edOrdStatus" class="in">
-                <option value="delivered"${editorState.status === 'delivered' ? ' selected' : ''}>✓ Entregada / Retirada (Realizada)</option>
-                <option value="ready"${editorState.status === 'ready' ? ' selected' : ''}>🔔 ¡Orden lista! (Por retirar/enviar)</option>
+                <option value="ready"${editorState.status === 'ready' || editorState.status === 'delivered' ? ' selected' : ''}>✓ ¡Orden lista! (Realizada)</option>
                 <option value="preparing"${editorState.status === 'preparing' ? ' selected' : ''}>🔥 En preparación</option>
                 <option value="confirmed"${editorState.status === 'confirmed' ? ' selected' : ''}>✓ Confirmada</option>
                 <option value="pending"${editorState.status === 'pending' ? ' selected' : ''}>⏳ Pendiente</option>
@@ -1913,17 +2192,17 @@
 
         <div class="editor-section">
           <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
-            <h4>🍔 Todo lo que pidió (Platos y Productos de Cochi)</h4>
+            <h4>🍔 Todo lo que pidió (Platos Cochi y/o Postres Cochi Dulce)</h4>
             <div class="row">
-              <select id="editorDishSelect" class="in" style="min-width:220px;max-width:310px">${menuOptions}</select>
+              <select id="editorDishSelect" class="in" style="min-width:220px;max-width:320px">${menuOptions}</select>
               <button type="button" class="btn btn--s btn--red" data-act="editorAddDish">+ Agregar del menú</button>
               <button type="button" class="btn btn--s" data-act="editorAddCustomItem">+ Fila manual</button>
             </div>
           </div>
           <div class="editor-items-list">${itemsRows}</div>
           <div class="g2" style="margin-top:10px">
-            <div class="f"><label for="edOrdDiscount">Descuento aplicado (USD, opcional)</label><input id="edOrdDiscount" class="in" type="number" min="0" max="999" step="0.01" value="${Number(editorState.discount || 0).toFixed(2)}"></div>
-            <div class="f"><label for="edOrdNotes">Notas del pedido (opcional)</label><input id="edOrdNotes" class="in" value="${esc(editorState.notes)}" placeholder="Ej: Pagó por Pago Móvil / Pidió por WhatsApp ayer"></div>
+            <div class="f"><label for="edOrdDiscount">Descuento aplicado en Cochi (USD, opcional)</label><input id="edOrdDiscount" class="in" type="number" min="0" max="999" step="0.01" value="${Number(editorState.discount || 0).toFixed(2)}"></div>
+            <div class="f"><label for="edOrdNotes">Notas del pedido (opcional)</label><input id="edOrdNotes" class="in" value="${esc(editorState.notes)}" placeholder="Ej: Pagó por Pago Móvil / Pidió por WhatsApp el jueves"></div>
           </div>
         </div>
 
@@ -1937,7 +2216,8 @@
         </div>
         <div class="row">
           <button type="button" class="btn" data-act="closeEditorModal">Cancelar</button>
-          <button type="button" class="btn btn--red" data-act="saveOrderEditor">${editorState.isEdit ? '💾 Guardar cambios del pedido' : '✓ Guardar venta y cliente'}</button>
+          ${!editorState.isEdit ? `<button type="button" class="btn btn--wa" data-act="saveOrderAndAddAnother">💬 Guardar y anotar otra de ese día</button>` : ''}
+          <button type="button" class="btn btn--red" data-act="saveOrderEditor">${editorState.isEdit ? '💾 Guardar cambios del pedido' : '✓ Guardar orden'}</button>
         </div>
       </div>`;
 
@@ -2000,10 +2280,9 @@
           </div>
           <div class="f">
             <label for="edCustDate">Fecha en que pidió / se registró</label>
-            <div class="row">
-              <input id="edCustDate" class="in" type="date" value="${esc(editorState.customDate)}">
-              <button type="button" class="btn btn--s${editorState.customDate === today() ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${today()}">Hoy</button>
-              <button type="button" class="btn btn--s${editorState.customDate === yesterday() ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${yesterday()}">📆 Ayer</button>
+            <input id="edCustDate" class="in" type="date" value="${esc(editorState.customDate)}">
+            <div class="row" style="margin-top:6px;gap:4px">
+              ${recentDaysList(7).map(d => `<button type="button" class="btn btn--s${editorState.customDate === d.ymd ? ' btn--red' : ''}" data-act="editorSetDate" data-date="${esc(d.ymd)}">${esc(d.offset === 0 ? '📅 Hoy' : d.offset === 1 ? '📆 Ayer' : `${d.weekday} ${d.dm}`)}</button>`).join('')}
             </div>
           </div>
           <div class="f"><label for="edCustEmail">Correo electrónico (opcional)</label><input id="edCustEmail" class="in" type="email" value="${esc(editorState.email)}" placeholder="cliente@correo.com"></div>
@@ -2028,7 +2307,7 @@
     modal.hidden = false;
   }
 
-  /* ---------- Generadores compartidos de exportación (Excel, PDF y CSV con Día y Fecha exactos) ---------- */
+  /* ---------- Generadores compartidos de exportación (Solo ventas de Cochi; Cochi Dulce queda excluido por ser empresa aparte) ---------- */
   async function ensureDataLoadedForExport() {
     if (storage === 'none') {
       orders = mergeOrdersWithLocal(orders);
@@ -2045,43 +2324,44 @@
     }
   }
 
-  function buildOrdersCsvRows(list) {
-    const rows = [['Nº Comanda', 'Día de la Semana', 'Fecha (DD/MM/AAAA)', 'Hora', 'Canal (Mostrador / Llamada / WhatsApp / Web)', 'Cliente', 'Teléfono', 'Modalidad (Para llevar / Retiro o Delivery Externo)', 'Estado', 'Sector', 'Dirección', 'Todo lo que pidió (Detalle completo)', 'Cant. Unidades', 'Subtotal Bruto Productos USD', 'Descuento USD', 'Ingreso Neto Cochi (Productos USD)', 'Servicio Delivery Externo (Aparte USD)', 'Total Cobrado al Cliente USD', 'Total Cobrado Bs.', 'Tasa BCV', 'Notas']];
+  function buildOrdersCsvRows(rawList) {
+    const list = cochiOnlyOrders(rawList);
+    const rows = [['Nº Comanda', 'Día de la Semana', 'Fecha (DD/MM/AAAA)', 'Hora', 'Canal (Mostrador / Llamada / WhatsApp / Web)', 'Cliente', 'Teléfono', 'Modalidad (Para llevar / Retiro o Delivery Externo)', 'Estado', 'Sector', 'Dirección', 'Todo lo que pidió de Cochi (Sin Cochi Dulce)', 'Cant. Unidades Cochi', 'Subtotal Bruto Cochi USD', 'Descuento Cochi USD', 'Ingreso Neto Cochi (Productos USD)', 'Servicio Delivery Externo (Aparte USD)', 'Total Cochi + Delivery USD', 'Total Cochi + Delivery Bs.', 'Tasa BCV', 'Notas']];
     list.forEach(o => {
-      const units = (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-      const cochiNetUsd = Number(o.total ?? o.productsTotal) || 0;
-      const extDelivUsd = o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0);
-      const paidUsd = Number(o.finalTotalUSD ?? round2(cochiNetUsd + extDelivUsd)) || 0;
+      const sp = splitOrderByBrand(o);
+      const units = sp.cochiUnits;
+      const cochiNetUsd = sp.cochiNet;
+      const extDelivUsd = sp.deliveryFee;
+      const paidUsd = sp.cochiExportPaid;
       const rate = orderRate(o);
       rows.push([
         o.id, weekdayLabel(o.createdAt), dateShort(o.createdAt), timeShort(o.createdAt), sourceLabel(o.source),
         o.name, o.phone && /\d/.test(o.phone) ? `+${waPhone(o.phone)}` : (o.phone || 'Sin teléfono'),
         orderModalityLabel(o), orderFulfillmentLabel(o),
-        o.sector || '', o.address || '', formatOrderDishes(o, ' | '), units,
-        csvNumber(o.productsTotal ?? o.total), csvNumber(o.discount || 0), csvNumber(cochiNetUsd),
-        o.mode === 'pickup' ? '0,00' : (hasTotal(o) || o.deliveryFeeUSD !== null ? csvNumber(o.deliveryFeeUSD) : 'Por confirmar'),
+        o.sector || '', o.address || '', formatOrderDishes(o, ' | ', { onlyBrand: 'cochi' }), units,
+        csvNumber(sp.cochiGross), csvNumber(sp.cochiDiscount), csvNumber(cochiNetUsd),
+        o.mode === 'pickup' ? '0,00' : (hasTotal(o) || o.deliveryFeeUSD !== null ? csvNumber(extDelivUsd) : 'Por confirmar'),
         csvNumber(paidUsd), rate > 0 ? csvNumber(paidUsd * rate) : '', rate > 0 ? csvNumber(rate) : '', o.notes || ''
       ]);
     });
     return rows;
   }
 
-  function buildOrdersExcelHtml(list, rangeLabel) {
-    const totalUnits = list.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
-    const totalProducts = list.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-    const totalDelivery = list.reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
-    const totalGrandUsd = list.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0), 0);
-    const totalGrandBs = list.reduce((sum, o) => {
-      const paid = Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0;
-      return sum + paid * orderRate(o);
-    }, 0);
+  function buildOrdersExcelHtml(rawList, rangeLabel) {
+    const list = cochiOnlyOrders(rawList);
+    const totalUnits = list.reduce((sum, o) => sum + splitOrderByBrand(o).cochiUnits, 0);
+    const totalProducts = list.reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
+    const totalDelivery = list.reduce((sum, o) => sum + splitOrderByBrand(o).deliveryFee, 0);
+    const totalGrandUsd = list.reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
+    const totalGrandBs = list.reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid * orderRate(o), 0);
     const pickupCount = list.filter(o => o.mode === 'pickup').length;
     const deliveryCount = list.length - pickupCount;
     const trs = list.map((o, idx) => {
-      const units = (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-      const cochiNetUsd = Number(o.total ?? o.productsTotal) || 0;
-      const extDelivUsd = o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0);
-      const paidUsd = Number(o.finalTotalUSD ?? round2(cochiNetUsd + extDelivUsd)) || 0;
+      const sp = splitOrderByBrand(o);
+      const units = sp.cochiUnits;
+      const cochiNetUsd = sp.cochiNet;
+      const extDelivUsd = sp.deliveryFee;
+      const paidUsd = sp.cochiExportPaid;
       const rate = orderRate(o);
       const phoneFmt = o.phone && /\d/.test(o.phone) ? `+${waPhone(o.phone)}` : (o.phone || 'Sin teléfono');
       return `<tr>
@@ -2097,10 +2377,10 @@
         <td>${esc(orderFulfillmentLabel(o))}</td>
         <td>${esc(o.sector || '')}</td>
         <td>${esc(o.address || '')}</td>
-        <td>${esc(formatOrderDishes(o, ' | '))}</td>
+        <td>${esc(formatOrderDishes(o, ' | ', { onlyBrand: 'cochi' }))}</td>
         <td style="text-align:center">${units}</td>
         <td style="text-align:right"><strong>${money(cochiNetUsd)}</strong></td>
-        <td style="text-align:right">${money(o.discount || 0)}</td>
+        <td style="text-align:right">${money(sp.cochiDiscount)}</td>
         <td style="text-align:right">${o.mode === 'pickup' ? '0.00' : money(extDelivUsd)}</td>
         <td style="text-align:right"><strong>${money(paidUsd)}</strong></td>
         <td style="text-align:right">${rate > 0 ? fmtBs(paidUsd * rate) : ''}</td>
@@ -2108,36 +2388,35 @@
       </tr>`;
     }).join('');
     return `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px}th{background:#eb140c;color:#ffffff;font-weight:bold;padding:8px;border:1px solid #cccccc}td{padding:6px 8px;border:1px solid #dddddd}.tot td{background:#181614;color:#ffffff;font-weight:bold}</style></head><body>
-      <h2>COCHI DARK KITCHEN · REPORTE DE COMANDAS Y VENTAS (INGRESO COCHI vs DELIVERY EXTERNO APARTE)</h2>
-      <p><strong>Período:</strong> ${esc(rangeLabel)} · <strong>Total Comandas:</strong> ${list.length} (${deliveryCount} con Delivery Externo / ${pickupCount} Para llevar o Retiro) · <strong>Unidades vendidas:</strong> ${totalUnits} · <strong>💰 Ingreso Neto Cochi (Comida):</strong> $${money(totalProducts)} · <strong>🛵 Servicio Delivery Externo (Aparte):</strong> $${money(totalDelivery)} · <strong>🧾 Total Cobrado al Cliente:</strong> $${money(totalGrandUsd)} (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''})</p>
-      <table><thead><tr><th>#</th><th>Nº Comanda</th><th>Día</th><th>Fecha</th><th>Hora</th><th>Canal</th><th>Cliente</th><th>Teléfono (+58)</th><th>Modalidad (Para llevar / Retiro o Delivery Externo)</th><th>Estado</th><th>Sector</th><th>Dirección</th><th>Todo lo que pidió (Platos y opciones)</th><th>Unidades</th><th>Ingreso Neto Cochi (Productos USD)</th><th>Descuento (USD)</th><th>Servicio Delivery Externo (Aparte USD)</th><th>Total Cobrado al Cliente (USD)</th><th>Equivalente (Bs.)</th><th>Notas</th></tr></thead>
-      <tbody>${trs}<tr class="tot"><td colspan="13">TOTALES DEL PERÍODO (${esc(rangeLabel)})</td><td style="text-align:center">${totalUnits}</td><td style="text-align:right">$${money(totalProducts)}</td><td></td><td style="text-align:right">$${money(totalDelivery)}</td><td style="text-align:right">$${money(totalGrandUsd)}</td><td style="text-align:right">${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''}</td><td></td></tr></tbody></table>
+      <h2>COCHI DARK KITCHEN · REPORTE DE COMANDAS Y VENTAS DE COCHI (SIN COCHI DULCE)</h2>
+      <p><strong>Período:</strong> ${esc(rangeLabel)} · <strong>Total Comandas Cochi:</strong> ${list.length} (${deliveryCount} con Delivery Externo / ${pickupCount} Para llevar o Retiro) · <strong>Unidades Cochi vendidas:</strong> ${totalUnits} · <strong>💰 Ingreso Neto Cochi (Comida):</strong> $${money(totalProducts)} · <strong>🛵 Servicio Delivery Externo (Aparte):</strong> $${money(totalDelivery)} · <strong>🧾 Total Cochi + Delivery:</strong> $${money(totalGrandUsd)} (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''})</p>
+      <table><thead><tr><th>#</th><th>Nº Comanda</th><th>Día</th><th>Fecha</th><th>Hora</th><th>Canal</th><th>Cliente</th><th>Teléfono (+58)</th><th>Modalidad (Para llevar / Retiro o Delivery Externo)</th><th>Estado</th><th>Sector</th><th>Dirección</th><th>Todo lo que pidió de Cochi (Platos y opciones)</th><th>Unidades Cochi</th><th>Ingreso Neto Cochi (Productos USD)</th><th>Descuento Cochi (USD)</th><th>Servicio Delivery Externo (Aparte USD)</th><th>Total Cochi + Delivery (USD)</th><th>Equivalente (Bs.)</th><th>Notas</th></tr></thead>
+      <tbody>${trs}<tr class="tot"><td colspan="13">TOTALES DE COCHI EN EL PERÍODO (${esc(rangeLabel)})</td><td style="text-align:center">${totalUnits}</td><td style="text-align:right">$${money(totalProducts)}</td><td></td><td style="text-align:right">$${money(totalDelivery)}</td><td style="text-align:right">$${money(totalGrandUsd)}</td><td style="text-align:right">${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : ''}</td><td></td></tr></tbody></table>
     </body></html>`;
   }
 
-  function buildOrdersPdfHtml(list, rangeLabel) {
-    const totalUnits = list.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0), 0);
-    const totalProducts = list.reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-    const totalDelivery = list.reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
-    const totalGrandUsd = list.reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0), 0);
-    const totalGrandBs = list.reduce((sum, o) => {
-      const paid = Number(o.finalTotalUSD ?? ((Number(o.total ?? o.productsTotal) || 0) + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)))) || 0;
-      return sum + paid * orderRate(o);
-    }, 0);
+  function buildOrdersPdfHtml(rawList, rangeLabel) {
+    const list = cochiOnlyOrders(rawList);
+    const totalUnits = list.reduce((sum, o) => sum + splitOrderByBrand(o).cochiUnits, 0);
+    const totalProducts = list.reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
+    const totalDelivery = list.reduce((sum, o) => sum + splitOrderByBrand(o).deliveryFee, 0);
+    const totalGrandUsd = list.reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
+    const totalGrandBs = list.reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid * orderRate(o), 0);
     const pickupCount = list.filter(o => o.mode === 'pickup').length;
     const deliveryCount = list.length - pickupCount;
     const dishSummaryMap = new Map();
-    list.forEach(o => (o.items || []).forEach(it => {
+    list.forEach(o => splitOrderByBrand(o).cochiItems.forEach(it => {
       const cur = dishSummaryMap.get(it.name) || { qty: 0, usd: 0 };
       cur.qty += Number(it.quantity) || 0;
-      cur.usd += Number(it.lineTotal ?? (Number(it.unitPrice || 0) * Number(it.quantity || 1))) || 0;
+      cur.usd = round2(cur.usd + itemLineAmount(it));
       dishSummaryMap.set(it.name, cur);
     }));
     const dishRows = [...dishSummaryMap.entries()].sort((a, b) => b[1].qty - a[1].qty).map(([name, v]) => `<tr><td>${esc(name)}</td><td style="text-align:center"><strong>${v.qty}</strong></td><td style="text-align:right">${moneyText(v.usd)}</td></tr>`).join('');
     const rowsHtml = list.map((o, idx) => {
-      const cochiNetUsd = Number(o.total ?? o.productsTotal) || 0;
-      const extDelivUsd = o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0);
-      const paidUsd = Number(o.finalTotalUSD ?? round2(cochiNetUsd + extDelivUsd)) || 0;
+      const sp = splitOrderByBrand(o);
+      const cochiNetUsd = sp.cochiNet;
+      const extDelivUsd = sp.deliveryFee;
+      const paidUsd = sp.cochiExportPaid;
       const rate = orderRate(o);
       const phoneFmt = o.phone && /\d/.test(o.phone) ? `+${waPhone(o.phone)}` : (o.phone || 'Sin teléfono');
       return `<tr>
@@ -2145,7 +2424,7 @@
         <td><strong>${esc(o.id)}</strong><br><strong>${esc(weekdayLabel(o.createdAt))} ${esc(dateShort(o.createdAt))}</strong><br><small>${esc(timeShort(o.createdAt))} · ${esc(sourceLabel(o.source))}</small></td>
         <td><strong>${esc(o.name)}</strong><br><small>${esc(phoneFmt)}</small>${o.sector ? `<br><small>${esc(o.sector)}${o.address ? ` · ${esc(o.address)}` : ''}</small>` : ''}</td>
         <td><strong>${esc(orderModalityLabel(o))}</strong><br><small>${esc(orderFulfillmentLabel(o))}</small></td>
-        <td>${esc(formatOrderDishes(o, ' · '))}${o.notes ? `<br><small><em>Nota: ${esc(o.notes)}</em></small>` : ''}</td>
+        <td>${esc(formatOrderDishes(o, ' · ', { onlyBrand: 'cochi' }))}${o.notes ? `<br><small><em>Nota: ${esc(o.notes)}</em></small>` : ''}</td>
         <td style="text-align:right;white-space:nowrap"><strong>${moneyText(cochiNetUsd)}</strong><br><small>Ingreso Cochi</small></td>
         <td style="text-align:right;white-space:nowrap"><strong>${o.mode === 'pickup' ? '$0.00' : moneyText(extDelivUsd)}</strong><br><small>${o.mode === 'pickup' ? 'Sin delivery' : 'Delivery externo'}</small></td>
         <td style="text-align:right;white-space:nowrap"><strong>${moneyText(paidUsd)}</strong>${rate > 0 ? `<br><small>Bs. ${fmtBs(paidUsd * rate)}</small>` : ''}</td>
@@ -2171,24 +2450,62 @@
       h3{margin:12px 0 6px;font-size:13px;text-transform:uppercase;color:#eb140c}
       @media print{.toolbar{display:none}body{padding:0}}
     </style></head><body>
-      <div class="toolbar"><span>📄 Reporte listo para guardar en PDF (${esc(rangeLabel)} · ${list.length} comandas)</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
+      <div class="toolbar"><span>📄 Reporte listo para guardar en PDF (${esc(rangeLabel)} · ${list.length} comandas propias de Cochi)</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
       <header class="head">
-        <div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DE COMANDAS Y VENTAS (INGRESO COCHI vs SERVICIO DE DELIVERY EXTERNO) · ${esc(rangeLabel.toUpperCase())}</div></div>
+        <div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DE COMANDAS Y VENTAS DE COCHI (SIN COCHI DULCE) · ${esc(rangeLabel.toUpperCase())}</div></div>
         <div style="text-align:right"><div class="sub">Generado: ${esc(fullDayDateTime(new Date().toISOString()))}</div><div class="sub">${deliveryCount} con Delivery Externo · ${pickupCount} Para llevar / Retiro</div></div>
       </header>
       <section class="stats">
-        <div class="stat"><strong>${list.length}</strong><span>Total Comandas (${deliveryCount} Deliv / ${pickupCount} Retiro)</span></div>
-        <div class="stat"><strong>${totalUnits} uds.</strong><span>Platos Vendidos</span></div>
-        <div class="stat"><strong>${moneyText(totalProducts)}</strong><span>💰 Ingreso Neto Cochi (Productos)</span></div>
+        <div class="stat"><strong>${list.length}</strong><span>Comandas Cochi (${deliveryCount} Deliv / ${pickupCount} Retiro)</span></div>
+        <div class="stat"><strong>${totalUnits} uds.</strong><span>Platos Cochi Vendidos</span></div>
+        <div class="stat"><strong>${moneyText(totalProducts)}</strong><span>💰 Ingreso Neto Cochi (Comida)</span></div>
         <div class="stat"><strong>${moneyText(totalDelivery)}</strong><span>🛵 Delivery Externo (Aparte)</span></div>
-        <div class="stat"><strong>${moneyText(totalGrandUsd)}</strong><span>🧾 Total Cobrado (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : 'USD'})</span></div>
+        <div class="stat"><strong>${moneyText(totalGrandUsd)}</strong><span>🧾 Total Cochi + Delivery (${totalGrandBs > 0 ? `Bs. ${fmtBs(totalGrandBs)}` : 'USD'})</span></div>
       </section>
       <table>
-        <thead><tr><th>#</th><th>Comanda / Día / Fecha / Canal</th><th>Cliente / Contacto</th><th>Modalidad</th><th>Todo lo que pidió (Detalle completo)</th><th style="text-align:right">Ingreso Neto Cochi</th><th style="text-align:right">Delivery Externo (Aparte)</th><th style="text-align:right">Total Cobrado</th></tr></thead>
-        <tbody>${rowsHtml}<tr class="tot"><td colspan="5">GRAN TOTAL DEL PERÍODO (${list.length} comandas · ${totalUnits} unidades)</td><td style="text-align:right">${moneyText(totalProducts)}</td><td style="text-align:right">${moneyText(totalDelivery)}</td><td style="text-align:right">${moneyText(totalGrandUsd)}${totalGrandBs > 0 ? `<br>Bs. ${fmtBs(totalGrandBs)}` : ''}</td></tr></tbody>
+        <thead><tr><th>#</th><th>Comanda / Día / Fecha / Canal</th><th>Cliente / Contacto</th><th>Modalidad</th><th>Todo lo que pidió de Cochi (Detalle completo)</th><th style="text-align:right">Ingreso Neto Cochi</th><th style="text-align:right">Delivery Externo (Aparte)</th><th style="text-align:right">Total Cochi + Deliv.</th></tr></thead>
+        <tbody>${rowsHtml}<tr class="tot"><td colspan="5">GRAN TOTAL DE COCHI EN EL PERÍODO (${list.length} comandas · ${totalUnits} unidades)</td><td style="text-align:right">${moneyText(totalProducts)}</td><td style="text-align:right">${moneyText(totalDelivery)}</td><td style="text-align:right">${moneyText(totalGrandUsd)}${totalGrandBs > 0 ? `<br>Bs. ${fmtBs(totalGrandBs)}` : ''}</td></tr></tbody>
       </table>
-      ${dishRows ? `<h3>Resumen de platos vendidos en este período (Ingreso Cochi)</h3><table style="max-width:480px"><thead><tr><th>Plato</th><th style="text-align:center">Unidades</th><th style="text-align:right">Monto USD</th></tr></thead><tbody>${dishRows}</tbody></table>` : ''}
+      ${dishRows ? `<h3>Resumen de platos de Cochi vendidos en este período</h3><table style="max-width:480px"><thead><tr><th>Plato de Cochi</th><th style="text-align:center">Unidades</th><th style="text-align:right">Monto USD</th></tr></thead><tbody>${dishRows}</tbody></table>` : ''}
     </body></html>`;
+  }
+
+  function buildDulcePeriodSnapshot() {
+    const t = today();
+    const curWeek = caracasWeekInfo(t);
+    const prevWeek = caracasWeekInfo(new Date(Date.now() - 7 * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }));
+    const monthPrefix = t.slice(0, 7);
+    const allEntries = orders
+      .filter(o => o && !isCancelled(o))
+      .map(o => {
+        const sp = splitOrderByBrand(o);
+        return sp.hasDulce ? { order: o, dulceItems: sp.dulceItems, dulceUnits: sp.dulceUnits, dulceTotal: sp.dulceTotal, week: caracasWeekInfo(o.createdAt) } : null;
+      })
+      .filter(Boolean);
+    const filtered = allEntries.filter(entry => {
+      if (dulcePeriod === 'esta_semana') return entry.week.weekKey === curWeek.weekKey;
+      if (dulcePeriod === 'semana_pasada') return entry.week.weekKey === prevWeek.weekKey;
+      if (dulcePeriod === 'mes') return caracasDayString(entry.order.createdAt).startsWith(monthPrefix);
+      return true;
+    });
+    const periodLabel = dulcePeriod === 'esta_semana'
+      ? curWeek.label
+      : dulcePeriod === 'semana_pasada'
+        ? prevWeek.label
+        : dulcePeriod === 'mes'
+          ? `Mes ${monthPrefix}`
+          : 'Todas las semanas';
+    const byDessert = new Map();
+    filtered.forEach(e => e.dulceItems.forEach(it => {
+      const cur = byDessert.get(it.name) || { qty: 0, usd: 0 };
+      cur.qty += Number(it.quantity) || 0;
+      cur.usd = round2(cur.usd + itemLineAmount(it));
+      byDessert.set(it.name, cur);
+    }));
+    const dessertRanking = [...byDessert.entries()].sort((a, b) => b[1].qty - a[1].qty);
+    const totalUnits = filtered.reduce((s, e) => s + e.dulceUnits, 0);
+    const totalUsd = round2(filtered.reduce((s, e) => s + e.dulceTotal, 0));
+    return { filtered, periodLabel, dessertRanking, totalUnits, totalUsd };
   }
 
   /* ---------- Acciones ---------- */
@@ -2258,6 +2575,118 @@
       ordersLimit = 50;
       render();
     },
+    pickContextDate(el) {
+      const target = el.dataset.date || yesterday();
+      const ctx = el.dataset.context || 'comandas';
+      if (ctx === 'comandas') {
+        comandasCustomDate = target;
+        comandasDatePeriod = 'fecha';
+        ordersToday = false;
+      } else if (ctx === 'sales') {
+        salesCustomDate = target;
+        salesReportPeriod = 'fecha';
+      } else if (ctx === 'customers') {
+        customerCustomDate = target;
+        customerExportFilter = 'custom_date';
+      }
+      render();
+    },
+    activateComandasDatePicker() {
+      tab = 'comandas';
+      comandasDatePeriod = 'fecha';
+      if (!comandasCustomDate) comandasCustomDate = yesterday();
+      ordersToday = false;
+      render();
+      $('#comandasCustomDateInput')?.focus();
+    },
+    activateSalesDatePicker() {
+      tab = 'estadisticas';
+      salesReportPeriod = 'fecha';
+      if (!salesCustomDate) salesCustomDate = yesterday();
+      render();
+      $('#salesCustomDateInput')?.focus();
+    },
+    activateCustomerDatePicker() {
+      tab = 'clientes';
+      customerExportFilter = 'custom_date';
+      if (!customerCustomDate) customerCustomDate = yesterday();
+      render();
+      $('#customerCustomDateInput')?.focus();
+    },
+    setDulcePeriod(el) {
+      dulcePeriod = el.dataset.period || 'esta_semana';
+      render();
+    },
+    openNewDulceOrderModal() {
+      openOrderEditor({ presetBrand: 'dulce', presetSource: 'whatsapp' });
+    },
+    async copyDulceSummary() {
+      await ensureDataLoadedForExport();
+      const snap = buildDulcePeriodSnapshot();
+      if (!snap.filtered.length) {
+        toast(`No hay ventas de Cochi Dulce en ${snap.periodLabel}.`, true);
+        return;
+      }
+      const perDessert = snap.dessertRanking.map(([name, v]) => `• ${name}: ${v.qty} vendidos (${moneyText(v.usd)})`).join('\n');
+      const buyers = snap.filtered.map(e => {
+        const o = e.order;
+        const itemsTxt = e.dulceItems.map(it => `${it.quantity}x ${it.name}`).join(', ');
+        return `• ${weekdayLabel(o.createdAt)} ${dateShort(o.createdAt).slice(0, 5)} — ${o.name || 'Cliente'}: ${itemsTxt} (${moneyText(e.dulceTotal)})`;
+      }).join('\n');
+      const text = [
+        `*🍫 COCHI DULCE · ${snap.periodLabel.toUpperCase()}*`,
+        `Total vendidos: *${snap.totalUnits} postres* (${moneyText(snap.totalUsd)})`,
+        '',
+        '*Por postre:*',
+        perDessert,
+        '',
+        '*Quién compró:*',
+        buyers
+      ].join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(`✓ Resumen de Cochi Dulce copiado (${snap.totalUnits} vendidos).`);
+      } catch {
+        toast('No se pudo copiar automáticamente.', true);
+      }
+    },
+    async exportDulcePdf() {
+      await ensureDataLoadedForExport();
+      const snap = buildDulcePeriodSnapshot();
+      if (!snap.filtered.length) {
+        toast(`No hay ventas de Cochi Dulce en ${snap.periodLabel} para guardar en PDF.`, true);
+        return;
+      }
+      const dessertRows = snap.dessertRanking.map(([name, v]) => `<tr><td><strong>${esc(name)}</strong></td><td style="text-align:center"><strong>${v.qty}</strong></td><td style="text-align:right">${moneyText(v.usd)}</td></tr>`).join('');
+      const buyerRows = snap.filtered.map((e, idx) => {
+        const o = e.order;
+        const phoneFmt = o.phone && /\d/.test(o.phone) ? `+${waPhone(o.phone)}` : (o.phone || 'Sin teléfono');
+        const itemsTxt = e.dulceItems.map(it => `${it.quantity}× ${it.name} (${moneyText(itemLineAmount(it))})`).join(' · ');
+        return `<tr><td>${idx + 1}</td><td><strong>${esc(weekdayLabel(o.createdAt))} ${esc(dateShort(o.createdAt))}</strong><br><small>${esc(timeShort(o.createdAt))}</small></td><td><strong>${esc(o.name || 'Cliente')}</strong><br><small>${esc(phoneFmt)}</small></td><td>${esc(itemsTxt)}</td><td style="text-align:center"><strong>${e.dulceUnits}</strong></td><td style="text-align:right"><strong>${moneyText(e.dulceTotal)}</strong></td></tr>`;
+      }).join('');
+      const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Cochi Dulce · ${esc(snap.periodLabel)}</title><style>
+        @page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{margin:0;padding:10px;font-family:Arial,Helvetica,sans-serif;color:#4b2928;font-size:11px;line-height:1.4;background:#fff}
+        .toolbar{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#4b2928;color:#fff;border-radius:8px;margin-bottom:14px}
+        .toolbar button{background:#f1d6df;color:#4b2928;border:0;padding:8px 16px;border-radius:99px;font-weight:800;cursor:pointer;font-size:12px}
+        .head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #4b2928;padding-bottom:9px;margin-bottom:14px}
+        .brand{font-size:22px;font-weight:900;color:#4b2928}
+        .sub{font-size:11px;color:#6e4b4a;font-weight:700}
+        table{width:100%;border-collapse:collapse;margin-bottom:16px}
+        th{background:#4b2928;color:#fff;text-align:left;padding:7px 8px;font-size:10px;text-transform:uppercase}
+        td{padding:6px 8px;border-bottom:1px solid #ead8de;vertical-align:top}
+        tr:nth-child(even) td{background:#fdf7f9}
+        h3{margin:10px 0 6px;font-size:13px;color:#4b2928;text-transform:uppercase}
+        @media print{.toolbar{display:none}body{padding:0}}
+      </style></head><body>
+        <div class="toolbar"><span>🍫 Resumen de Cochi Dulce (${esc(snap.periodLabel)} · ${snap.totalUnits} vendidos)</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
+        <header class="head"><div><div class="brand">🍫 COCHI DULCE · VENTAS SEMANALES</div><div class="sub">${esc(snap.periodLabel.toUpperCase())} · EMPRESA APARTE DE COCHI</div></div><div style="text-align:right"><div class="sub">Total vendidos: ${snap.totalUnits} postres</div><div class="sub">Monto Cochi Dulce: ${moneyText(snap.totalUsd)}</div></div></header>
+        <h3>Cuántos se vendieron</h3>
+        <table style="max-width:460px"><thead><tr><th>Postre</th><th style="text-align:center">Vendidos</th><th style="text-align:right">Monto</th></tr></thead><tbody>${dessertRows}</tbody></table>
+        <h3>Quién compró</h3>
+        <table><thead><tr><th>#</th><th>Día y Fecha</th><th>Cliente</th><th>Compra en Cochi Dulce</th><th style="text-align:center">Cant.</th><th style="text-align:right">Total</th></tr></thead><tbody>${buyerRows}</tbody></table>
+      </body></html>`;
+      openPrintableReport(html, `🍫 Cochi Dulce · ${snap.periodLabel}`, `cochi-dulce-${today()}.html`);
+    },
     goTodayOrders() { orderFilter = 'todas'; comandasDatePeriod = 'todas'; ordersToday = false; switchTab('comandas'); },
     goReadyOrders() { orderFilter = 'ready'; comandasDatePeriod = 'todas'; switchTab('comandas'); },
     closeReportModal() { closeReportModal(); },
@@ -2265,35 +2694,35 @@
     downloadReportHtml() { downloadReportHtml(); },
     async quickExportTodayExcel() {
       await ensureDataLoadedForExport();
-      const list = orders.filter(o => o && !isCancelled(o) && caracasDayString(o.createdAt) === today());
-      if (!list.length) { toast(`No hay comandas registradas hoy (${formatYmdWithDay(today())}) para exportar.`, true); return; }
+      const list = cochiOnlyOrders(orders.filter(o => o && !isCancelled(o) && caracasDayString(o.createdAt) === today()));
+      if (!list.length) { toast(`No hay comandas propias de Cochi registradas hoy (${formatYmdWithDay(today())}) para exportar.`, true); return; }
       const label = `Hoy · ${formatYmdWithDay(today())}`;
       downloadExcelHtml(`cochi-comandas-hoy-${today()}.xls`, buildOrdersExcelHtml(list, label));
-      toast(`✓ Excel descargado (${list.length} comandas de ${label}).`);
+      toast(`✓ Excel de Cochi descargado (${list.length} comandas de ${label} · sin Cochi Dulce).`);
     },
     async quickExportTodayPdf() {
       await ensureDataLoadedForExport();
-      const list = orders.filter(o => o && !isCancelled(o) && caracasDayString(o.createdAt) === today());
-      if (!list.length) { toast(`No hay comandas registradas hoy (${formatYmdWithDay(today())}) para exportar.`, true); return; }
+      const list = cochiOnlyOrders(orders.filter(o => o && !isCancelled(o) && caracasDayString(o.createdAt) === today()));
+      if (!list.length) { toast(`No hay comandas propias de Cochi registradas hoy (${formatYmdWithDay(today())}) para exportar.`, true); return; }
       const label = `Hoy · ${formatYmdWithDay(today())}`;
-      openPrintableReport(buildOrdersPdfHtml(list, label), `📄 Comandas de ${label}`, `cochi-comandas-hoy-${today()}.html`);
+      openPrintableReport(buildOrdersPdfHtml(list, label), `📄 Comandas de Cochi · ${label}`, `cochi-comandas-hoy-${today()}.html`);
     },
     async exportComandasExcel() {
       await ensureDataLoadedForExport();
       const range = comandasDateRange();
-      const list = filteredComandasList();
-      if (!list.length) { toast('No hay comandas en este filtro para exportar a Excel.', true); return; }
+      const list = cochiOnlyOrders(filteredComandasList());
+      if (!list.length) { toast('No hay comandas propias de Cochi en este filtro para exportar (las ventas de Cochi Dulce están en su apartado aparte).', true); return; }
       const slug = comandasDatePeriod === 'ayer' ? `ayer-${yesterday()}` : comandasDatePeriod === 'hoy' ? `hoy-${today()}` : comandasDatePeriod === 'fecha' ? (comandasCustomDate || yesterday()) : `todas-${today()}`;
       downloadExcelHtml(`cochi-comandas-${slug}.xls`, buildOrdersExcelHtml(list, range.label));
-      toast(`✓ Excel descargado (${list.length} comandas · ${range.label}).`);
+      toast(`✓ Excel de Cochi descargado (${list.length} comandas · ${range.label} · sin Cochi Dulce).`);
     },
     async exportComandasPdf() {
       await ensureDataLoadedForExport();
       const range = comandasDateRange();
-      const list = filteredComandasList();
-      if (!list.length) { toast('No hay comandas en este filtro para exportar a PDF.', true); return; }
+      const list = cochiOnlyOrders(filteredComandasList());
+      if (!list.length) { toast('No hay comandas propias de Cochi en este filtro para exportar (las ventas de Cochi Dulce están en su apartado aparte).', true); return; }
       const slug = comandasDatePeriod === 'ayer' ? `ayer-${yesterday()}` : comandasDatePeriod === 'hoy' ? `hoy-${today()}` : comandasDatePeriod === 'fecha' ? (comandasCustomDate || yesterday()) : `todas-${today()}`;
-      openPrintableReport(buildOrdersPdfHtml(list, range.label), `📄 Reporte PDF de Comandas · ${range.label}`, `cochi-comandas-${slug}.html`);
+      openPrintableReport(buildOrdersPdfHtml(list, range.label), `📄 Reporte PDF de Comandas Cochi · ${range.label}`, `cochi-comandas-${slug}.html`);
     },
     selectOrder(el) { selectedOrderId = el.dataset.orderId; render(); },
     selectAndGoOrder(el) { selectedOrderId = el.dataset.orderId; switchTab('comandas'); },
@@ -2375,24 +2804,24 @@
     async reopenOrder(el) { const order = orders.find(o => String(o.id) === el.dataset.orderId); if (order) await changeStatus(order.id, hasTotal(order) ? 'confirmed' : 'pending'); },
     async exportOrders() {
       await ensureDataLoadedForExport();
-      const list = tab === 'comandas' ? filteredComandasList() : orders;
-      if (!list.length) { toast('No hay comandas en este filtro para exportar.', true); return; }
+      const list = cochiOnlyOrders(tab === 'comandas' ? filteredComandasList() : orders);
+      if (!list.length) { toast('No hay comandas propias de Cochi en este filtro para exportar (las ventas de Cochi Dulce están en su apartado aparte).', true); return; }
       const slug = comandasDatePeriod === 'ayer' ? `ayer-${yesterday()}` : comandasDatePeriod === 'hoy' ? `hoy-${today()}` : comandasDatePeriod === 'fecha' ? (comandasCustomDate || yesterday()) : today();
       downloadCsv(`cochi-comandas-${slug}.csv`, buildOrdersCsvRows(list));
-      toast(`Se descargaron ${list.length} comandas en CSV.`);
+      toast(`Se descargaron ${list.length} comandas de Cochi en CSV (sin Cochi Dulce).`);
     },
     async exportCustomers() {
       await ensureDataLoadedForExport();
       const listToExport = filteredExportCustomers();
       if (!listToExport.length) { toast('No hay clientes con este filtro para exportar.', true); return; }
-      const validOrders = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o));
-      const netCochi = c => validOrders(c).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
-      const spent = c => validOrders(c).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
-      const rows = [['Nombre y Apellido', 'Teléfono Original', 'Teléfono Internacional (+58)', 'Canal de Origen', 'Correo', 'Sector', 'Dirección', 'Referencia', 'Pedidos', 'Ingreso Neto Cochi (Productos USD)', 'Delivery Externo (Aparte USD)', 'Total Cobrado al Cliente USD', 'Primer pedido (Día y Fecha)', 'Último pedido (Día y Fecha)', 'Platos pedidos', 'Autorizó WhatsApp']];
+      const validOrders = c => cochiOnlyOrders((Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)));
+      const netCochi = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
+      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).deliveryFee, 0);
+      const spent = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
+      const rows = [['Nombre y Apellido', 'Teléfono Original', 'Teléfono Internacional (+58)', 'Canal de Origen', 'Correo', 'Sector', 'Dirección', 'Referencia', 'Pedidos Cochi', 'Ingreso Neto Cochi (Productos USD)', 'Delivery Externo (Aparte USD)', 'Total Cochi + Delivery USD', 'Primer pedido (Día y Fecha)', 'Último pedido (Día y Fecha)', 'Platos pedidos en Cochi', 'Autorizó WhatsApp']];
       listToExport.forEach(c => {
-        const list = Array.isArray(c.orders) ? c.orders : [];
-        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}x ${it.name}`)))].slice(0, 12).join(' | ');
+        const list = cochiOnlyOrders(Array.isArray(c.orders) ? c.orders : []);
+        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).filter(it => !isDulceItem(it)).map(it => `${it.quantity}x ${it.name}`)))].slice(0, 12).join(' | ');
         rows.push([c.name, c.phone, `+${waPhone(c.phone)}`, sourceLabel(c.source || list[0]?.source), c.email || '', c.sector || '', c.address || '', c.reference || '', list.length, csvNumber(netCochi(c)), csvNumber(extDelivery(c)), csvNumber(spent(c)), list.length ? fullDayDateTime(list[list.length - 1].createdAt) : '', list[0] ? fullDayDateTime(list[0].createdAt) : (c.updatedAt ? fullDayDateTime(c.updatedAt) : ''), itemsSummary, c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No']);
       });
       const filterSlug = customerExportFilter === 'yesterday' ? `ayer-${yesterday()}` : (customerExportFilter === 'today' ? `hoy-${today()}` : (customerExportFilter === 'custom_date' && customerCustomDate ? customerCustomDate : today()));
@@ -2402,13 +2831,13 @@
       await ensureDataLoadedForExport();
       const listToExport = filteredExportCustomers();
       if (!listToExport.length) { toast('No hay clientes con este filtro para exportar.', true); return; }
-      const validOrders = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o));
-      const netCochi = c => validOrders(c).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
-      const spent = c => validOrders(c).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
+      const validOrders = c => cochiOnlyOrders((Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)));
+      const netCochi = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
+      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).deliveryFee, 0);
+      const spent = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
       const trs = listToExport.map((c, idx) => {
-        const list = Array.isArray(c.orders) ? c.orders : [];
-        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}x ${it.name}`)))].slice(0, 15).join(', ');
+        const list = cochiOnlyOrders(Array.isArray(c.orders) ? c.orders : []);
+        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).filter(it => !isDulceItem(it)).map(it => `${it.quantity}x ${it.name}`)))].slice(0, 15).join(', ');
         return `<tr>
           <td>${idx + 1}</td>
           <td>${esc(c.name)}</td>
@@ -2429,7 +2858,7 @@
           <td>${c.marketingConsent && c.marketingChannel !== 'email' ? 'Sí' : 'No'}</td>
         </tr>`;
       }).join('');
-      const html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px}th{background:#eb140c;color:#ffffff;font-weight:bold;padding:8px;border:1px solid #cccccc}td{padding:6px 8px;border:1px solid #dddddd}</style></head><body><table><thead><tr><th>#</th><th>Nombre y Apellido</th><th>Teléfono Internacional (+58)</th><th>Teléfono Original</th><th>Canal (WhatsApp / Llamada / Mostrador / Web)</th><th>Correo Electrónico</th><th>Sector / Zona</th><th>Dirección</th><th>Referencia</th><th>Cantidad de Pedidos</th><th>Ingreso Neto Cochi (Productos USD)</th><th>Servicio Delivery Externo (Aparte USD)</th><th>Total Cobrado al Cliente (USD)</th><th>Primer Pedido (Día y Fecha)</th><th>Último Pedido (Día y Fecha)</th><th>Historial de Platos</th><th>Autorizó WhatsApp</th></tr></thead><tbody>${trs}</tbody></table></body></html>`;
+      const html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px}th{background:#eb140c;color:#ffffff;font-weight:bold;padding:8px;border:1px solid #cccccc}td{padding:6px 8px;border:1px solid #dddddd}</style></head><body><table><thead><tr><th>#</th><th>Nombre y Apellido</th><th>Teléfono Internacional (+58)</th><th>Teléfono Original</th><th>Canal (WhatsApp / Llamada / Mostrador / Web)</th><th>Correo Electrónico</th><th>Sector / Zona</th><th>Dirección</th><th>Referencia</th><th>Pedidos en Cochi</th><th>Ingreso Neto Cochi (Productos USD)</th><th>Servicio Delivery Externo (Aparte USD)</th><th>Total Cochi + Delivery (USD)</th><th>Primer Pedido (Día y Fecha)</th><th>Último Pedido (Día y Fecha)</th><th>Historial de Platos Cochi</th><th>Autorizó WhatsApp</th></tr></thead><tbody>${trs}</tbody></table></body></html>`;
       const filterSlug = customerExportFilter === 'yesterday' ? `ayer-${yesterday()}` : (customerExportFilter === 'today' ? `hoy-${today()}` : (customerExportFilter === 'custom_date' && customerCustomDate ? customerCustomDate : today()));
       downloadExcelHtml(`cochi-base-clientes-${filterSlug}.xls`, html);
       toast(`Archivo Excel descargado con ${listToExport.length} clientes y teléfonos.`);
@@ -2438,18 +2867,18 @@
       await ensureDataLoadedForExport();
       const listToExport = filteredExportCustomers();
       if (!listToExport.length) { toast('No hay clientes con este filtro para exportar en PDF.', true); return; }
-      const validOrders = c => (Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o));
-      const netCochi = c => validOrders(c).reduce((sum, o) => sum + (Number(o.total ?? o.productsTotal) || 0), 0);
-      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + (o.mode === 'pickup' ? 0 : (Number(o.deliveryFeeUSD) || 0)), 0);
-      const spent = c => validOrders(c).reduce((sum, o) => sum + (Number(o.finalTotalUSD ?? o.total) || 0), 0);
-      const totalOrders = listToExport.reduce((sum, c) => sum + (Array.isArray(c.orders) ? c.orders.length : 0), 0);
+      const validOrders = c => cochiOnlyOrders((Array.isArray(c.orders) ? c.orders : []).filter(o => !isCancelled(o)));
+      const netCochi = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).cochiNet, 0);
+      const extDelivery = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).deliveryFee, 0);
+      const spent = c => validOrders(c).reduce((sum, o) => sum + splitOrderByBrand(o).cochiExportPaid, 0);
+      const totalOrders = listToExport.reduce((sum, c) => sum + validOrders(c).length, 0);
       const totalNetCochi = listToExport.reduce((sum, c) => sum + netCochi(c), 0);
       const totalExtDelivery = listToExport.reduce((sum, c) => sum + extDelivery(c), 0);
       const totalRevenue = listToExport.reduce((sum, c) => sum + spent(c), 0);
       const filterTitle = customerExportFilter === 'yesterday' ? `Pidieron Ayer · ${formatYmdWithDay(yesterday())}` : (customerExportFilter === 'today' ? `Pidieron Hoy · ${formatYmdWithDay(today())}` : (customerExportFilter === 'custom_date' && customerCustomDate ? `Fecha: ${formatYmdWithDay(customerCustomDate)}` : 'Todos los clientes'));
       const rowsHtml = listToExport.map((c, idx) => {
-        const list = Array.isArray(c.orders) ? c.orders : [];
-        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).map(it => `${it.quantity}× ${it.name}`)))].slice(0, 6).join(', ');
+        const list = cochiOnlyOrders(Array.isArray(c.orders) ? c.orders : []);
+        const itemsSummary = [...new Set(list.flatMap(o => (o.items || []).filter(it => !isDulceItem(it)).map(it => `${it.quantity}× ${it.name}`)))].slice(0, 6).join(', ');
         return `<tr>
           <td>${idx + 1}</td>
           <td><strong>${esc(c.name)}</strong><br><small>${esc(sourceLabel(c.source || list[0]?.source))}</small>${c.email ? `<br><small>${esc(c.email)}</small>` : ''}</td>
@@ -2480,12 +2909,12 @@
         @media print{.toolbar{display:none}body{padding:0}}
       </style></head><body>
         <div class="toolbar"><span>📄 Vista lista para guardar como PDF (${listToExport.length} clientes · ${esc(filterTitle)})</span><button type="button" onclick="window.print()">🖨️ Guardar como PDF / Imprimir</button></div>
-        <header class="head"><div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DE BASE DE DATOS DE CLIENTES Y TELÉFONOS · ${esc(filterTitle.toUpperCase())}</div></div><div style="text-align:right"><div class="sub">Exportado: ${esc(formatYmdWithDay(today()))}</div><div class="sub">Registros incluidos: ${listToExport.length}</div></div></header>
+        <header class="head"><div><div class="brand">COCHI · DARK KITCHEN</div><div class="sub">REPORTE DE BASE DE DATOS DE CLIENTES Y TELÉFONOS (VENTAS COCHI) · ${esc(filterTitle.toUpperCase())}</div></div><div style="text-align:right"><div class="sub">Exportado: ${esc(formatYmdWithDay(today()))}</div><div class="sub">Registros incluidos: ${listToExport.length}</div></div></header>
         <section class="stats">
-          <div class="stat"><strong>${listToExport.length}</strong><span>Clientes (${totalOrders} pedidos)</span></div>
+          <div class="stat"><strong>${listToExport.length}</strong><span>Clientes (${totalOrders} pedidos Cochi)</span></div>
           <div class="stat"><strong>${moneyText(totalNetCochi)}</strong><span>💰 Ingreso Neto Cochi</span></div>
           <div class="stat"><strong>${moneyText(totalExtDelivery)}</strong><span>🛵 Delivery Externo (Aparte)</span></div>
-          <div class="stat"><strong>${moneyText(totalRevenue)}</strong><span>🧾 Total Cobrado al Cliente</span></div>
+          <div class="stat"><strong>${moneyText(totalRevenue)}</strong><span>🧾 Total Cochi + Delivery</span></div>
         </section>
         <table><thead><tr><th>#</th><th>Cliente / Canal</th><th>Teléfono (+58)</th><th>Sector / Dirección</th><th>Pedidos</th><th>Ingreso Cochi / Delivery Ext.</th><th>Último Pedido (Día y Fecha)</th><th>WhatsApp</th></tr></thead><tbody>${rowsHtml}</tbody></table>
       </body></html>`;
@@ -2745,6 +3174,7 @@
       if (!prod) return;
       editorState.items.push({
         slug: prod.slug,
+        brand: isDulceProduct(prod) ? 'dulce' : 'cochi',
         name: prod.name,
         quantity: 1,
         unitPrice: round2(Number(prod.price_usd) || 0),
@@ -2757,6 +3187,7 @@
       syncOrderEditorDomToState();
       editorState.items.push({
         slug: 'manual',
+        brand: tab === 'dulce' ? 'dulce' : 'cochi',
         name: '',
         quantity: 1,
         unitPrice: 5,
@@ -2779,7 +3210,10 @@
       editorState.deliveryFeeUSD = Math.max(0, round2(Number(el.dataset.fee) || 0));
       renderOrderEditorModal();
     },
-    async saveOrderEditor() {
+    async saveOrderAndAddAnother() {
+      await ACTIONS.saveOrderEditor(null, true);
+    },
+    async saveOrderEditor(el = null, keepOpenSameDay = false) {
       if (!editorState || editorState.kind !== 'order') return;
       syncOrderEditorDomToState();
       const validItems = editorState.items
@@ -2787,8 +3221,10 @@
           const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
           const uPrice = Math.max(0, round2(Number(it.unitPrice) || 0));
           const noteText = String(it.optionsText || '').trim();
+          const itemBrand = (it.brand === 'dulce' || (!it.brand && isDulceItem(it))) ? 'dulce' : 'cochi';
           return {
             slug: it.slug || 'manual',
+            brand: itemBrand,
             name: String(it.name || '').trim(),
             quantity: qty,
             unitPrice: uPrice,
@@ -2812,7 +3248,7 @@
         source: editorState.source,
         customDate: editorState.customDate || today(),
         customTime: editorState.customTime || '19:30',
-        status: editorState.status || 'delivered',
+        status: editorState.status || 'ready',
         name: cleanName,
         phone: cleanPhone,
         email: String(editorState.email || '').trim(),
@@ -2895,6 +3331,9 @@
       const serverCustomers = (await api('customers').catch(() => ({ customers }))).customers || customers;
       customers = mergeCustomersWithLocal(serverCustomers);
       const wasEdit = editorState.isEdit;
+      const keepDate = payload.customDate;
+      const keepSource = payload.source;
+      const onlyDulceSaved = validItems.every(it => it.brand === 'dulce');
       const savedDay = caracasDayString(savedOrder.createdAt);
       ordersToday = false;
       if (orderFilter !== 'todas' && stageOf(savedOrder) !== orderFilter) {
@@ -2910,18 +3349,25 @@
         if (customerExportFilter === 'yesterday' || customerExportFilter === 'custom_date') customerExportFilter = 'today';
       } else if (savedDay) {
         comandasCustomDate = savedDay;
-        if (comandasDatePeriod !== 'todas') comandasDatePeriod = 'fecha';
+        comandasDatePeriod = 'fecha';
         salesCustomDate = savedDay;
         salesReportPeriod = 'fecha';
         customerCustomDate = savedDay;
-        if (customerExportFilter !== 'all') customerExportFilter = 'custom_date';
+        customerExportFilter = 'custom_date';
+      }
+      if (keepOpenSameDay && !wasEdit) {
+        updateTitle();
+        render();
+        openOrderEditor({ presetDate: keepDate, presetSource: keepSource, presetBrand: onlyDulceSaved ? 'dulce' : '' });
+        toast(`✓ Orden ${savedOrder.id} guardada en ${formatYmdWithDay(savedDay)}. Anota la siguiente de ese mismo día.`);
+        return;
       }
       closeEditorModal();
       updateTitle();
       render();
       toast(wasEdit
         ? `✓ Comanda ${savedOrder.id} (${formatYmdWithDay(savedDay)}) actualizada.`
-        : `✓ Pedido ${savedOrder.id} registrado en ${formatYmdWithDay(savedDay)}. Ya está listo para ver o exportar.`);
+        : `✓ Orden ${savedOrder.id} registrada en ${formatYmdWithDay(savedDay)}. Ya está lista para ver o exportar.`);
     },
     async deleteOrderFromEditor() {
       if (!editorState || editorState.kind !== 'order' || !editorState.isEdit) return;
@@ -3013,6 +3459,7 @@
     ruleCat(el) { const rule = data.upsells[el.dataset.i]; const set = new Set(rule.when_categories); el.checked ? set.add(el.value) : set.delete(el.value); rule.when_categories = [...set]; markDirty(); },
     ruleDay(el) { const rule = data.upsells[el.dataset.i]; const set = new Set(rule.days || []); el.checked ? set.add(Number(el.value)) : set.delete(Number(el.value)); rule.days = [...set].sort(); markDirty(); },
     prodDay(el) { const p = data.products[el.dataset.i]; const set = new Set(p.availability_days || []); el.checked ? set.add(Number(el.value)) : set.delete(Number(el.value)); p.availability_days = [...set].sort(); markDirty(); },
+    prodBrand(el) { const p = data.products[el.dataset.i]; if (!p) return; p.brand = el.checked ? 'dulce' : 'cochi'; markDirty(); $('#plist').innerHTML = productList(); },
     groupType(el) { const g = data.products[el.dataset.i].options[el.dataset.g]; g.type = el.value === 'multiple' ? 'multiple' : 'single'; g.max = g.type === 'single' ? 1 : Math.max(2, Number(g.max) || 3); g.min = g.required ? 1 : 0; markDirty(); $('#plist').innerHTML = productList(); },
     groupReq(el) { const g = data.products[el.dataset.i].options[el.dataset.g]; g.required = el.checked; g.min = el.checked ? 1 : 0; markDirty(); },
     dailyDealSlug(el) {
@@ -3095,10 +3542,13 @@
   });
   document.addEventListener('change', event => {
     if (editorState && editorState.kind === 'order' && event.target.closest('#editorModal')) {
-      if (event.target.id === 'edOrdMode' || event.target.id === 'edOrdSource') {
+      if (event.target.id === 'edOrdMode' || event.target.id === 'edOrdSource' || event.target.id === 'edOrdDate') {
         syncOrderEditorDomToState();
         renderOrderEditorModal();
       } else {
+        if (event.target.matches('[data-ed-item="dulce"]')) {
+          event.target.closest('[data-ed-item-row]')?.classList.toggle('editor-item-row--dulce', event.target.checked);
+        }
         refreshOrderEditorTotals();
       }
       return;

@@ -1514,6 +1514,7 @@
         const product = productFromCatalog(item.slug);
         if (!product) return null;
         return {
+          slug: product.slug, brand: product.brand === 'dulce' ? 'dulce' : 'cochi',
           name: product.name, quantity: item.quantity, unitPrice: lineUnitPrice(item),
           lineTotal: lineUnitPrice(item) * item.quantity, promo: item.promo || '', note: item.note || '',
           options: (item.selections || []).map(selection => ({
